@@ -19,6 +19,29 @@ The result: A new chain integration requires only one new adapter contract, zero
 ## 2. System Components
 
 <!-- DIAGRAM: system-overview -->
+```mermaid
+flowchart LR
+    subgraph SRC["Source chain"]
+        Sender["Sender contract / EOA"] -->|"sendMessage()"| RouterA["Router (source)"]
+        RouterA --> CCIPa["CCIPAdapter"]
+        RouterA --> LZa["LayerZeroAdapter"]
+        RouterA --> WHa["WormholeAdapter"]
+    end
+
+    CCIPa -.->|CCIP lane| CCIPb["CCIPAdapter"]
+    LZa -.->|LayerZero lane| LZb["LayerZeroAdapter"]
+    WHa -.->|Wormhole lane| WHb["WormholeAdapter"]
+
+    subgraph DST["Destination chain"]
+        CCIPb -->|"deliver()"| RouterB["Router (destination)"]
+        LZb -->|"deliver()"| RouterB
+        WHb -->|"deliver()"| RouterB
+        RouterB -->|"onBridgertonMessage()"| Receiver["IBridgertonReceiver"]
+    end
+
+    Keeper["Keeper (off-chain)"] -. "observe MessageExecuted" .-> RouterB
+    Keeper -. "acknowledge(receipt, sig)" .-> RouterA
+```
 
 The Bridgerton system comprises four distinct layers:
 
@@ -87,6 +110,24 @@ On the destination chain, once `Delivered`, a message is immutable—retries re-
 ### Outgoing Message
 
 <!-- DIAGRAM: outgoing-message -->
+```mermaid
+sequenceDiagram
+    participant Sender
+    participant Router as Router (source)
+    participant Adapter as IMessageAdapter
+    participant Bridge as Bridge protocol
+
+    Sender->>Router: sendMessage(dstChainId, receiver, payload, adapter)
+    activate Router
+    Router->>Router: require adapter allowed
+    Router->>Router: nonce++, build Message, messageId = MessageLib.id(m)
+    Router->>Router: status[messageId] = Sent
+    Router->>Adapter: sendMessage{value: fee}(dstChainId, encode(m))
+    Adapter->>Bridge: protocol-specific transport
+    Router-->>Sender: messageId
+    Note over Router: emit MessageSent(messageId, dstChainId, sender, receiver, adapter, nonce)
+    deactivate Router
+```
 
 1. User calls `Router.send(dstChainId, receiver, payload)` on the source chain.
 2. Router generates `messageId = keccak256(abi.encode(srcChainId, dstChainId, sender, receiver, nonce, keccak256(payload)))`.
@@ -100,6 +141,35 @@ The nonce is per-(sender, dstChainId) pair, ensuring message ordering for each (
 ### Incoming Message
 
 <!-- DIAGRAM: incoming-message -->
+```mermaid
+sequenceDiagram
+    participant Bridge as Bridge protocol
+    participant Adapter as Adapter (destination)
+    participant Router as Router (destination)
+    participant Receiver as IBridgertonReceiver
+
+    Bridge->>Adapter: protocol callback (payload, source)
+    activate Adapter
+    Adapter->>Adapter: require msg.sender == endpoint
+    Adapter->>Adapter: require source == trusted remote adapter
+    Adapter->>Router: deliver(decode(payload))
+    deactivate Adapter
+    activate Router
+    Router->>Router: id = MessageLib.id(m), require status[id] == None
+    Router->>Router: status[id] = Delivered
+    Note over Router: emit MessageReceived(id, srcChainId, receiver)
+    alt receiver succeeds
+        Router->>Receiver: onBridgertonMessage(id, srcChainId, sender, payload)
+        Receiver-->>Router: returnData
+        Router->>Router: receipt = (id, dstChainId, true, keccak256(returnData))
+    else receiver reverts
+        Router->>Receiver: onBridgertonMessage(...)
+        Receiver--xRouter: revert (caught)
+        Router->>Router: receipt = (id, dstChainId, false, 0x0)
+    end
+    Note over Router: emit MessageExecuted(id, success, returnDataHash)
+    deactivate Router
+```
 
 1. Destination adapter receives relayed bytes from the cross-chain bridge and calls `Router.receive(srcChainId, adapter, messageId, sender, receiver, payload)`.
 2. Destination Router checks if `messageId` is already in `deliveredMessages`. If yes, revert (idempotent rejection).
@@ -135,6 +205,31 @@ The source Router verifies the signature against the keeper's registered address
 - **Destination never sends ACKs:** Only the keeper signs. Destination contracts never call back to the source, eliminating circular dependencies and reducing attack surface.
 
 <!-- DIAGRAM: ack-flow -->
+```mermaid
+sequenceDiagram
+    participant RouterB as Router (destination)
+    participant Keeper
+    participant RouterA as Router (source)
+
+    Note over RouterB: emit MessageExecuted(id, success, returnDataHash)
+    Keeper->>RouterB: getLogs(MessageExecuted)
+    Keeper->>Keeper: enqueue Observation (dedup by messageId)
+    Keeper->>Keeper: wait per-chain finality (block depth / finalized tag)
+    Keeper->>RouterB: statusOf(id), receiptOf(id)  — re-read STATE
+    alt state matches observation
+        Keeper->>Keeper: digest = keccak256(abi.encode(id, dstChainId, success, returnDataHash))
+        Keeper->>Keeper: sig = eth_sign(digest)  (EIP-191)
+        Keeper->>RouterA: acknowledge(receipt, sig)
+        activate RouterA
+        RouterA->>RouterA: require status[id] == Sent
+        RouterA->>RouterA: recover(toEthSignedMessageHash(digest), sig) == keeper
+        RouterA->>RouterA: status[id] = Acknowledged, store receipt
+        Note over RouterA: emit MessageAcknowledged(id, success)
+        deactivate RouterA
+    else reorg / mismatch
+        Keeper->>Keeper: drop observation (re-observed if event persists)
+    end
+```
 
 ## 7. Retry
 
@@ -157,6 +252,32 @@ If a sender does not receive an acknowledgement within a configurable timeout, i
 - Timeout and retry logic is the sender's responsibility; the protocol merely enforces idempotency.
 
 <!-- DIAGRAM: retry-flow -->
+```mermaid
+sequenceDiagram
+    participant Sender
+    participant RouterA as Router (source)
+    participant A1 as Adapter 1
+    participant A2 as Adapter 2
+    participant RouterB as Router (destination)
+
+    Sender->>RouterA: sendMessage(..., adapter1)
+    RouterA->>A1: sendMessage(dstChainId, encode(m))
+    Note over A1,RouterB: transport stalls — no delivery, no ACK
+    Note over Sender: ACK timeout expires (off-chain decision)
+    Sender->>RouterA: retryMessage(m, adapter2)
+    activate RouterA
+    RouterA->>RouterA: require MessageLib.id(m) has status Sent
+    RouterA->>RouterA: require m.sender == msg.sender
+    RouterA->>A2: sendMessage(dstChainId, encode(m))  — SAME messageId
+    Note over RouterA: emit MessageRetried(id, adapter2)
+    deactivate RouterA
+    A2->>RouterB: deliver(m)
+    alt first attempt never landed
+        RouterB->>RouterB: status None → Delivered, execute receiver
+    else first attempt landed after all
+        RouterB--xA2: revert AlreadyDelivered (idempotency)
+    end
+```
 
 ## 8. Keeper
 
@@ -175,6 +296,23 @@ Each keeper instance is configured with a list of monitored chains. Per chain:
 ### Pipeline Stages
 
 <!-- DIAGRAM: keeper-pipeline -->
+```mermaid
+flowchart TD
+    W["Watcher<br/><i>polls getLogs for MessageExecuted per destination chain</i>"]
+    Q["Observation Queue<br/><i>in-memory FIFO, dedup by messageId</i>"]
+    F["Finality Monitor<br/><i>per-chain policy: block depth or 'finalized' tag</i>"]
+    V["Verifier<br/><i>re-reads statusOf/receiptOf from contract state</i>"]
+    S["Signer<br/><i>EIP-191 signature over the ACK digest</i>"]
+    A["Ack Sender<br/><i>acknowledge(receipt, sig) tx on the source Router</i>"]
+
+    W -->|Observation| Q
+    Q -->|final only| F
+    F --> V
+    V -->|"AckReceipt"| S
+    V -.->|"mismatch / reorg → drop"| Q
+    S -->|signature| A
+    A -->|"status: Sent → Acknowledged"| DONE(["source Router updated"])
+```
 
 1. **Watcher:** Listens to the destination chain's RPC for `MessageExecuted` events emitted by the Router. Decodes the event and queues the observation: `(messageId, srcChainId, sender, receiver, success, returnDataHash, blockNumber)`. Runs continuously.
 
