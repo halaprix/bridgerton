@@ -3,8 +3,10 @@ pragma solidity ^0.8.24;
 
 import { IRouter } from "./interfaces/IRouter.sol";
 import { IMessageAdapter } from "./interfaces/IMessageAdapter.sol";
+import { IBridgertonReceiver } from "./interfaces/IBridgertonReceiver.sol";
 import { MessageLib, MessageStatus } from "./libraries/MessageLib.sol";
 import { Ownable } from "solady/auth/Ownable.sol";
+import { ECDSA } from "solady/utils/ECDSA.sol";
 
 /// @title Router
 /// @notice Core router contract for sending cross-chain messages in the Bridgerton framework.
@@ -33,6 +35,15 @@ contract Router is IRouter, Ownable {
 
     /// @notice Thrown when invoking a stub function reserved for follow-up implementation.
     error NotImplemented();
+
+    /// @notice Thrown when a message delivery is attempted for an already delivered message ID.
+    error AlreadyDelivered();
+
+    /// @notice Thrown when attempting an action on a message with an invalid status.
+    error InvalidStatus();
+
+    /// @notice Thrown when an acknowledgment signature does not match the designated keeper.
+    error InvalidKeeperSignature();
 
     /// @notice Emitted when an adapter's authorization status is updated.
     /// @param adapter Address of the message adapter.
@@ -119,20 +130,70 @@ contract Router is IRouter, Ownable {
     }
 
     /// @notice Delivers a cross-chain message on the destination chain.
-    /// @dev implemented in a follow-up
-    function deliver(MessageLib.Message calldata) external pure override {
-        revert NotImplemented();
+    /// @dev Callable only by allowed adapters. Idempotent: reverts if the messageId has already been delivered.
+    /// Decodes the message and executes it on the receiver contract, then emits MessageReceived and MessageExecuted.
+    /// @param m The Message struct to deliver, containing source chain, destination chain, sender, receiver, and payload.
+    function deliver(MessageLib.Message calldata m) external override {
+        if (!allowedAdapters[msg.sender]) {
+            revert AdapterNotAllowed();
+        }
+
+        bytes32 id = MessageLib.id(m);
+        if (_status[id] != MessageStatus.None) {
+            revert AlreadyDelivered();
+        }
+
+        _status[id] = MessageStatus.Delivered;
+        emit MessageReceived(id, m.srcChainId, m.receiver);
+
+        bool success;
+        bytes32 rdh;
+
+        try IBridgertonReceiver(m.receiver).onBridgertonMessage(id, m.srcChainId, m.sender, m.payload) returns (bytes memory ret) {
+            success = true;
+            rdh = keccak256(ret);
+        } catch {
+            success = false;
+            rdh = bytes32(0);
+        }
+
+        _receipts[id] = MessageLib.Receipt({
+            messageId: id,
+            dstChainId: localChainId,
+            success: success,
+            returnDataHash: rdh
+        });
+
+        emit MessageExecuted(id, success, rdh);
     }
 
     /// @notice Acknowledges execution of a delivered cross-chain message.
-    /// @dev implemented in a follow-up
-    function acknowledge(MessageLib.Receipt calldata, bytes calldata) external pure override {
-        revert NotImplemented();
+    /// @dev Verifies a signature from the router's trusted keeper over the receipt digest.
+    /// Updates message status to Acknowledged and stores the receipt. Emits MessageAcknowledged event.
+    /// @param r The Receipt struct containing messageId, dstChainId, success flag, and returnDataHash.
+    /// @param signature The EIP-191 eth_sign signature proving keeper authorization of this receipt.
+    function acknowledge(MessageLib.Receipt calldata r, bytes calldata signature) external override {
+        bytes32 id = r.messageId;
+        if (_status[id] != MessageStatus.Sent) {
+            revert InvalidStatus();
+        }
+
+        bytes32 digest = MessageLib.receiptDigest(r);
+        address signer = ECDSA.recover(ECDSA.toEthSignedMessageHash(digest), signature);
+        if (signer != keeper) {
+            revert InvalidKeeperSignature();
+        }
+
+        _status[id] = MessageStatus.Acknowledged;
+        _receipts[id] = r;
+
+        emit MessageAcknowledged(id, r.success);
     }
 
     /// @notice Retrieves execution receipt for a delivered message.
-    /// @dev implemented in a follow-up
-    function receiptOf(bytes32) external pure override returns (MessageLib.Receipt memory) {
-        revert NotImplemented();
+    /// @param id The unique identifier of the message to query.
+    /// @return The Receipt struct containing execution results and metadata for the message.
+    function receiptOf(bytes32 id) external view override returns (MessageLib.Receipt memory) {
+        return _receipts[id];
     }
 }
