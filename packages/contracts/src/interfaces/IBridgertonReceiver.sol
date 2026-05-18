@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.24;
+pragma solidity ^0.8.33;
 
 /// @title IBridgertonReceiver
 /// @notice Interface for contracts that wish to receive cross-chain messages via the Bridgerton framework.

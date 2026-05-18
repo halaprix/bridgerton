@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.24;
+pragma solidity ^0.8.33;
 
 import { IRouter } from "./interfaces/IRouter.sol";
 import { IMessageAdapter } from "./interfaces/IMessageAdapter.sol";
