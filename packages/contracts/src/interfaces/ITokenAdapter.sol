@@ -17,11 +17,7 @@ interface ITokenAdapter {
     /// @param amount The amount of tokens to transfer
     /// @param recipient The address to receive the tokens on the destination chain
     /// @param data Additional data to be passed to the destination chain (e.g., for custom logic)
-    function sendToken(
-        uint64 dstChainId,
-        address token,
-        uint256 amount,
-        address recipient,
-        bytes calldata data
-    ) external payable;
+    function sendToken(uint64 dstChainId, address token, uint256 amount, address recipient, bytes calldata data)
+        external
+        payable;
 }

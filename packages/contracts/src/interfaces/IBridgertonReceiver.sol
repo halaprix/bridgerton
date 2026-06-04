@@ -18,10 +18,7 @@ interface IBridgertonReceiver {
     /// @param sender The address of the contract that sent the message on the source chain
     /// @param payload The application-specific payload of the message (opaque bytes)
     /// @return Arbitrary return data that will be hashed into the delivery receipt for proof purposes
-    function onBridgertonMessage(
-        bytes32 messageId,
-        uint64 srcChainId,
-        address sender,
-        bytes calldata payload
-    ) external returns (bytes memory);
+    function onBridgertonMessage(bytes32 messageId, uint64 srcChainId, address sender, bytes calldata payload)
+        external
+        returns (bytes memory);
 }

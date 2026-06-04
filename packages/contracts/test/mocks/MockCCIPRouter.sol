@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.33;
 
-import { ICCIPRouterClient, EVM2AnyMessage } from "../../src/adapters/CCIPAdapter.sol";
+import {ICCIPRouterClient, EVM2AnyMessage} from "../../src/adapters/CCIPAdapter.sol";
 
 /// @title MockCCIPRouter
 /// @notice Mock implementation of Chainlink CCIP Router for testing CCIPAdapter.
@@ -31,7 +31,12 @@ contract MockCCIPRouter is ICCIPRouterClient {
     /// @param destinationChainSelector CCIP chain selector of target network.
     /// @param message Cross-chain message struct containing receiver, data, and tokens.
     /// @return Mock bytes32 message identifier.
-    function ccipSend(uint64 destinationChainSelector, EVM2AnyMessage calldata message) external payable override returns (bytes32) {
+    function ccipSend(uint64 destinationChainSelector, EVM2AnyMessage calldata message)
+        external
+        payable
+        override
+        returns (bytes32)
+    {
         lastSelector = destinationChainSelector;
         lastReceiver = message.receiver;
         lastData = message.data;
@@ -44,7 +49,12 @@ contract MockCCIPRouter is ICCIPRouterClient {
     /// @param destinationChainSelector CCIP chain selector of target network.
     /// @param message Cross-chain message payload.
     /// @return Estimated fee in native gas token.
-    function getFee(uint64 destinationChainSelector, EVM2AnyMessage calldata message) external view override returns (uint256) {
+    function getFee(uint64 destinationChainSelector, EVM2AnyMessage calldata message)
+        external
+        view
+        override
+        returns (uint256)
+    {
         return feeToReturn;
     }
 }

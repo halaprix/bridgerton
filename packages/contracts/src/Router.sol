@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.33;
 
-import { IRouter } from "./interfaces/IRouter.sol";
-import { IMessageAdapter } from "./interfaces/IMessageAdapter.sol";
-import { IBridgertonReceiver } from "./interfaces/IBridgertonReceiver.sol";
-import { MessageLib, MessageStatus } from "./libraries/MessageLib.sol";
-import { Ownable } from "solady/auth/Ownable.sol";
-import { ECDSA } from "solady/utils/ECDSA.sol";
+import {IRouter} from "./interfaces/IRouter.sol";
+import {IMessageAdapter} from "./interfaces/IMessageAdapter.sol";
+import {IBridgertonReceiver} from "./interfaces/IBridgertonReceiver.sol";
+import {MessageLib, MessageStatus} from "./libraries/MessageLib.sol";
+import {Ownable} from "solady/auth/Ownable.sol";
+import {ECDSA} from "solady/utils/ECDSA.sol";
 
 /// @title Router
 /// @notice Core router contract for sending cross-chain messages in the Bridgerton framework.
@@ -88,12 +88,12 @@ contract Router is IRouter, Ownable {
     /// @param payload Opaque byte string to send to receiver.
     /// @param adapter Address of authorized adapter to route message through.
     /// @return messageId Deterministic 32-byte hash identifying the message.
-    function sendMessage(
-        uint64 dstChainId,
-        address receiver,
-        bytes calldata payload,
-        address adapter
-    ) external payable override returns (bytes32 messageId) {
+    function sendMessage(uint64 dstChainId, address receiver, bytes calldata payload, address adapter)
+        external
+        payable
+        override
+        returns (bytes32 messageId)
+    {
         if (!allowedAdapters[adapter]) {
             revert AdapterNotAllowed();
         }
@@ -149,7 +149,9 @@ contract Router is IRouter, Ownable {
         bool success;
         bytes32 rdh;
 
-        try IBridgertonReceiver(m.receiver).onBridgertonMessage(id, m.srcChainId, m.sender, m.payload) returns (bytes memory ret) {
+        try IBridgertonReceiver(m.receiver).onBridgertonMessage(id, m.srcChainId, m.sender, m.payload) returns (
+            bytes memory ret
+        ) {
             success = true;
             rdh = keccak256(ret);
         } catch {
@@ -157,12 +159,8 @@ contract Router is IRouter, Ownable {
             rdh = bytes32(0);
         }
 
-        _receipts[id] = MessageLib.Receipt({
-            messageId: id,
-            dstChainId: localChainId,
-            success: success,
-            returnDataHash: rdh
-        });
+        _receipts[id] =
+            MessageLib.Receipt({messageId: id, dstChainId: localChainId, success: success, returnDataHash: rdh});
 
         emit MessageExecuted(id, success, rdh);
     }

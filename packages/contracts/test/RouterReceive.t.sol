@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.33;
 
-import { Test } from "forge-std/Test.sol";
-import { Router } from "../src/Router.sol";
-import { MockReceiver } from "./mocks/MockReceiver.sol";
-import { MockAdapter } from "./mocks/MockAdapter.sol";
-import { MessageLib, MessageStatus } from "../src/libraries/MessageLib.sol";
-import { ECDSA } from "solady/utils/ECDSA.sol";
+import {Test} from "forge-std/Test.sol";
+import {Router} from "../src/Router.sol";
+import {MockReceiver} from "./mocks/MockReceiver.sol";
+import {MockAdapter} from "./mocks/MockAdapter.sol";
+import {MessageLib, MessageStatus} from "../src/libraries/MessageLib.sol";
+import {ECDSA} from "solady/utils/ECDSA.sol";
 
 contract RouterReceiveTest is Test {
     Router public router;
@@ -125,10 +125,7 @@ contract RouterReceiveTest is Test {
         bytes32 messageId = router.sendMessage(DST_CHAIN_ID, address(receiver), payload, address(adapter));
 
         MessageLib.Receipt memory r = MessageLib.Receipt({
-            messageId: messageId,
-            dstChainId: DST_CHAIN_ID,
-            success: true,
-            returnDataHash: keccak256("retData")
+            messageId: messageId, dstChainId: DST_CHAIN_ID, success: true, returnDataHash: keccak256("retData")
         });
 
         bytes32 digest = MessageLib.receiptDigest(r);
@@ -155,10 +152,7 @@ contract RouterReceiveTest is Test {
         bytes32 messageId = router.sendMessage(DST_CHAIN_ID, address(receiver), payload, address(adapter));
 
         MessageLib.Receipt memory r = MessageLib.Receipt({
-            messageId: messageId,
-            dstChainId: DST_CHAIN_ID,
-            success: true,
-            returnDataHash: keccak256("retData")
+            messageId: messageId, dstChainId: DST_CHAIN_ID, success: true, returnDataHash: keccak256("retData")
         });
 
         bytes32 digest = MessageLib.receiptDigest(r);
@@ -174,10 +168,7 @@ contract RouterReceiveTest is Test {
 
     function test_RevertWhen_AckWrongStatus() public {
         MessageLib.Receipt memory r1 = MessageLib.Receipt({
-            messageId: bytes32(uint256(12345)),
-            dstChainId: DST_CHAIN_ID,
-            success: true,
-            returnDataHash: bytes32(0)
+            messageId: bytes32(uint256(12345)), dstChainId: DST_CHAIN_ID, success: true, returnDataHash: bytes32(0)
         });
 
         bytes32 digest1 = MessageLib.receiptDigest(r1);
@@ -191,10 +182,7 @@ contract RouterReceiveTest is Test {
         bytes32 messageId = router.sendMessage(DST_CHAIN_ID, address(receiver), payload, address(adapter));
 
         MessageLib.Receipt memory r2 = MessageLib.Receipt({
-            messageId: messageId,
-            dstChainId: DST_CHAIN_ID,
-            success: true,
-            returnDataHash: keccak256("retData")
+            messageId: messageId, dstChainId: DST_CHAIN_ID, success: true, returnDataHash: keccak256("retData")
         });
 
         bytes32 digest2 = MessageLib.receiptDigest(r2);

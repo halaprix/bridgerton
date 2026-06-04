@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.33;
 
-import { Test } from "forge-std/Test.sol";
-import { Router } from "../src/Router.sol";
-import { MockAdapter } from "./mocks/MockAdapter.sol";
-import { MessageLib, MessageStatus } from "../src/libraries/MessageLib.sol";
-import { Ownable } from "solady/auth/Ownable.sol";
+import {Test} from "forge-std/Test.sol";
+import {Router} from "../src/Router.sol";
+import {MockAdapter} from "./mocks/MockAdapter.sol";
+import {MessageLib, MessageStatus} from "../src/libraries/MessageLib.sol";
+import {Ownable} from "solady/auth/Ownable.sol";
 
 contract RouterTest is Test {
     Router public router;

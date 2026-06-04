@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.33;
 
-import { IMessageAdapter } from "../interfaces/IMessageAdapter.sol";
-import { IRouter } from "../interfaces/IRouter.sol";
-import { MessageLib } from "../libraries/MessageLib.sol";
-import { Ownable } from "solady/auth/Ownable.sol";
+import {IMessageAdapter} from "../interfaces/IMessageAdapter.sol";
+import {IRouter} from "../interfaces/IRouter.sol";
+import {MessageLib} from "../libraries/MessageLib.sol";
+import {Ownable} from "solady/auth/Ownable.sol";
 
 /// @title BaseAdapter
 /// @notice Abstract base class for Bridgerton cross-chain message transport adapters.

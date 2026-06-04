@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.33;
 
-import { IBridgertonReceiver } from "../../src/interfaces/IBridgertonReceiver.sol";
+import {IBridgertonReceiver} from "../../src/interfaces/IBridgertonReceiver.sol";
 
 /// @title MockReceiver
 /// @notice Mock implementation of IBridgertonReceiver for testing Router message delivery.
@@ -24,12 +24,11 @@ contract MockReceiver is IBridgertonReceiver {
     /// @param sender Address of contract that sent the message.
     /// @param payload Application payload.
     /// @return ABI-encoded "ok" string or reverts if shouldRevert is true.
-    function onBridgertonMessage(
-        bytes32 messageId,
-        uint64 srcChainId,
-        address sender,
-        bytes calldata payload
-    ) external override returns (bytes memory) {
+    function onBridgertonMessage(bytes32 messageId, uint64 srcChainId, address sender, bytes calldata payload)
+        external
+        override
+        returns (bytes memory)
+    {
         if (shouldRevert) {
             revert("MockReceiver: execution reverted");
         }

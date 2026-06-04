@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.33;
 
-import { IMessageAdapter } from "../../src/interfaces/IMessageAdapter.sol";
+import {IMessageAdapter} from "../../src/interfaces/IMessageAdapter.sol";
 
 /// @title MockAdapter
 /// @notice Mock implementation of IMessageAdapter for testing the Router contract.

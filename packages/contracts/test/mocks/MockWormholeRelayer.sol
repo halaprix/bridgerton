@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.33;
 
-import { IWormholeRelayer } from "../../src/adapters/WormholeAdapter.sol";
+import {IWormholeRelayer} from "../../src/adapters/WormholeAdapter.sol";
 
 /// @title MockWormholeRelayer
 /// @notice Mock implementation of Wormhole automatic relayer for adapter testing.
@@ -29,11 +29,12 @@ contract MockWormholeRelayer is IWormholeRelayer {
         return 1;
     }
 
-    function quoteEVMDeliveryPrice(
-        uint16,
-        uint256,
-        uint256
-    ) external pure override returns (uint256 nativePriceQuote, uint256 targetChainRefundPerGasUnused) {
+    function quoteEVMDeliveryPrice(uint16, uint256, uint256)
+        external
+        pure
+        override
+        returns (uint256 nativePriceQuote, uint256 targetChainRefundPerGasUnused)
+    {
         return (0.002 ether, 0);
     }
 }

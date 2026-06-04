@@ -1,17 +1,14 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.33;
 
-import { Test } from "forge-std/Test.sol";
-import {
-    LayerZeroAdapter,
-    Origin
-} from "../../src/adapters/LayerZeroAdapter.sol";
-import { BaseAdapter } from "../../src/adapters/BaseAdapter.sol";
-import { Router } from "../../src/Router.sol";
-import { MockLZEndpoint } from "../mocks/MockLZEndpoint.sol";
-import { MockReceiver } from "../mocks/MockReceiver.sol";
-import { MessageLib, MessageStatus } from "../../src/libraries/MessageLib.sol";
-import { Ownable } from "solady/auth/Ownable.sol";
+import {Test} from "forge-std/Test.sol";
+import {LayerZeroAdapter, Origin} from "../../src/adapters/LayerZeroAdapter.sol";
+import {BaseAdapter} from "../../src/adapters/BaseAdapter.sol";
+import {Router} from "../../src/Router.sol";
+import {MockLZEndpoint} from "../mocks/MockLZEndpoint.sol";
+import {MockReceiver} from "../mocks/MockReceiver.sol";
+import {MessageLib, MessageStatus} from "../../src/libraries/MessageLib.sol";
+import {Ownable} from "solady/auth/Ownable.sol";
 
 contract LayerZeroAdapterTest is Test {
     Router public router;
@@ -91,11 +88,7 @@ contract LayerZeroAdapterTest is Test {
         bytes memory encodedMessage = MessageLib.encode(m);
         bytes32 messageId = MessageLib.id(m);
 
-        Origin memory origin = Origin({
-            srcEid: REMOTE_EID,
-            sender: trustedRemote,
-            nonce: 1
-        });
+        Origin memory origin = Origin({srcEid: REMOTE_EID, sender: trustedRemote, nonce: 1});
 
         vm.prank(address(endpoint));
         adapter.lzReceive(origin, bytes32(0), encodedMessage, address(0), "");
@@ -104,11 +97,7 @@ contract LayerZeroAdapterTest is Test {
     }
 
     function test_RevertWhen_InboundNotEndpoint() public {
-        Origin memory origin = Origin({
-            srcEid: REMOTE_EID,
-            sender: trustedRemote,
-            nonce: 1
-        });
+        Origin memory origin = Origin({srcEid: REMOTE_EID, sender: trustedRemote, nonce: 1});
 
         vm.prank(address(0xdead));
         vm.expectRevert(LayerZeroAdapter.NotEndpoint.selector);
@@ -116,11 +105,7 @@ contract LayerZeroAdapterTest is Test {
     }
 
     function test_RevertWhen_InboundUntrustedRemote() public {
-        Origin memory origin = Origin({
-            srcEid: REMOTE_EID,
-            sender: bytes32(uint256(0xbad)),
-            nonce: 1
-        });
+        Origin memory origin = Origin({srcEid: REMOTE_EID, sender: bytes32(uint256(0xbad)), nonce: 1});
 
         vm.prank(address(endpoint));
         vm.expectRevert(BaseAdapter.UntrustedRemote.selector);
@@ -129,11 +114,7 @@ contract LayerZeroAdapterTest is Test {
 
     function test_RevertWhen_InboundUnknownEid() public {
         uint32 unknownEid = 99999;
-        Origin memory origin = Origin({
-            srcEid: unknownEid,
-            sender: trustedRemote,
-            nonce: 1
-        });
+        Origin memory origin = Origin({srcEid: unknownEid, sender: trustedRemote, nonce: 1});
 
         vm.prank(address(endpoint));
         vm.expectRevert(abi.encodeWithSelector(LayerZeroAdapter.LaneNotConfigured.selector, uint64(unknownEid)));

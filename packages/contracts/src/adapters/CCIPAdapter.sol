@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.33;
 
-import { BaseAdapter } from "./BaseAdapter.sol";
+import {BaseAdapter} from "./BaseAdapter.sol";
 
 /// @notice CCIP EVM token amount representation for cross-chain token transfers.
 /// @param token Address of token being transferred.
@@ -46,7 +46,10 @@ interface ICCIPRouterClient {
     /// @param destinationChainSelector CCIP selector of destination network.
     /// @param message Cross-chain message struct.
     /// @return Unique CCIP message identifier.
-    function ccipSend(uint64 destinationChainSelector, EVM2AnyMessage calldata message) external payable returns (bytes32);
+    function ccipSend(uint64 destinationChainSelector, EVM2AnyMessage calldata message)
+        external
+        payable
+        returns (bytes32);
 
     /// @notice Estimates fee required to deliver a CCIP message.
     /// @param destinationChainSelector CCIP selector of destination network.

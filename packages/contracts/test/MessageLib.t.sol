@@ -78,16 +78,12 @@ contract MessageLibTest is Test {
 
     function test_ReceiptDigest() public pure {
         MessageLib.Receipt memory receipt = MessageLib.Receipt({
-            messageId: keccak256("messageId"),
-            dstChainId: 42,
-            success: true,
-            returnDataHash: keccak256("returnData")
+            messageId: keccak256("messageId"), dstChainId: 42, success: true, returnDataHash: keccak256("returnData")
         });
 
         bytes32 digest = MessageLib.receiptDigest(receipt);
-        bytes32 expectedDigest = keccak256(
-            abi.encode(receipt.messageId, receipt.dstChainId, receipt.success, receipt.returnDataHash)
-        );
+        bytes32 expectedDigest =
+            keccak256(abi.encode(receipt.messageId, receipt.dstChainId, receipt.success, receipt.returnDataHash));
 
         assertEq(digest, expectedDigest, "Receipt digest mismatch");
     }

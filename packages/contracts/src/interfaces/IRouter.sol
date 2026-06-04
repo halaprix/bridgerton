@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.33;
 
-import { MessageLib, MessageStatus } from "../libraries/MessageLib.sol";
+import {MessageLib, MessageStatus} from "../libraries/MessageLib.sol";
 
 /// @title IRouter
 /// @notice Interface for the Bridgerton cross-chain message router.
@@ -14,7 +14,14 @@ interface IRouter {
     /// @param receiver Target recipient address on the destination chain.
     /// @param adapter Address of the adapter used to relay this message.
     /// @param nonce Monotonically incrementing sequence number for this sender.
-    event MessageSent(bytes32 indexed messageId, uint64 indexed dstChainId, address indexed sender, address receiver, address adapter, uint64 nonce);
+    event MessageSent(
+        bytes32 indexed messageId,
+        uint64 indexed dstChainId,
+        address indexed sender,
+        address receiver,
+        address adapter,
+        uint64 nonce
+    );
 
     /// @notice Emitted when a cross-chain message is successfully delivered on the destination chain.
     /// @param messageId Unique identifier of the delivered message.
@@ -46,7 +53,10 @@ interface IRouter {
     /// @param payload Arbitrary message data byte payload to transmit.
     /// @param adapter Address of the adapter contract responsible for relaying this message.
     /// @return messageId The unique deterministic identifier of the sent message.
-    function sendMessage(uint64 dstChainId, address receiver, bytes calldata payload, address adapter) external payable returns (bytes32 messageId);
+    function sendMessage(uint64 dstChainId, address receiver, bytes calldata payload, address adapter)
+        external
+        payable
+        returns (bytes32 messageId);
 
     /// @notice Retries sending a previously sent message via a different adapter.
     /// @dev Only callable by the original sender of the message. The message must be in Sent status

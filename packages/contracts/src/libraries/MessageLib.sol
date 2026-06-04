@@ -47,16 +47,7 @@ library MessageLib {
     /// @param m The cross-chain message struct to compute the identifier for.
     /// @return The 32-byte cryptographic hash identifier of the message.
     function id(Message memory m) internal pure returns (bytes32) {
-        return keccak256(
-            abi.encode(
-                m.srcChainId,
-                m.dstChainId,
-                m.sender,
-                m.receiver,
-                m.nonce,
-                keccak256(m.payload)
-            )
-        );
+        return keccak256(abi.encode(m.srcChainId, m.dstChainId, m.sender, m.receiver, m.nonce, keccak256(m.payload)));
     }
 
     /// @notice Computes the cryptographic digest for an execution receipt.
@@ -64,14 +55,7 @@ library MessageLib {
     /// @param r The execution receipt struct to derive a digest for.
     /// @return The 32-byte cryptographic digest of the receipt.
     function receiptDigest(Receipt memory r) internal pure returns (bytes32) {
-        return keccak256(
-            abi.encode(
-                r.messageId,
-                r.dstChainId,
-                r.success,
-                r.returnDataHash
-            )
-        );
+        return keccak256(abi.encode(r.messageId, r.dstChainId, r.success, r.returnDataHash));
     }
 
     /// @notice ABI-encodes a Message struct into raw bytes.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.33;
 
-import { BaseAdapter } from "./BaseAdapter.sol";
+import {BaseAdapter} from "./BaseAdapter.sol";
 
 /// @notice LayerZero V2 messaging parameters payload structure.
 /// @param dstEid Destination endpoint ID.
@@ -52,7 +52,10 @@ interface ILayerZeroEndpointV2 {
     /// @param params Outbound messaging parameters.
     /// @param refundAddress Address receiving excess native gas refund.
     /// @return MessagingReceipt Receipt containing GUID, nonce, and fee.
-    function send(MessagingParams calldata params, address refundAddress) external payable returns (MessagingReceipt memory);
+    function send(MessagingParams calldata params, address refundAddress)
+        external
+        payable
+        returns (MessagingReceipt memory);
 
     /// @notice Quotes the fee required to send a message through LayerZero V2.
     /// @param params Outbound messaging parameters.
@@ -130,11 +133,15 @@ contract LayerZeroAdapter is BaseAdapter {
     /// @param message ABI-encoded MessageLib.Message payload.
     function lzReceive(
         Origin calldata origin,
-        bytes32 /*guid*/,
+        bytes32,
+        /*guid*/
         bytes calldata message,
-        address /*executor*/,
+        address,
+        /*executor*/
         bytes calldata /*extraData*/
-    ) external {
+    )
+        external
+    {
         if (msg.sender != address(endpoint)) revert NotEndpoint();
 
         uint64 srcChainId = eidToChain[origin.srcEid];

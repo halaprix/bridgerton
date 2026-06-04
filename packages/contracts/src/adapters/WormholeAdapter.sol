@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.33;
 
-import { BaseAdapter } from "./BaseAdapter.sol";
+import {BaseAdapter} from "./BaseAdapter.sol";
 
 /// @notice Minimal interface for Wormhole automatic relayer.
 interface IWormholeRelayer {
@@ -26,11 +26,10 @@ interface IWormholeRelayer {
     /// @param gasLimit Gas limit for transaction execution on target chain.
     /// @return nativePriceQuote Quoted delivery price in source chain native token.
     /// @return targetChainRefundPerGasUnused Estimated refund per unused gas unit on target chain.
-    function quoteEVMDeliveryPrice(
-        uint16 targetChain,
-        uint256 receiverValue,
-        uint256 gasLimit
-    ) external view returns (uint256 nativePriceQuote, uint256 targetChainRefundPerGasUnused);
+    function quoteEVMDeliveryPrice(uint16 targetChain, uint256 receiverValue, uint256 gasLimit)
+        external
+        view
+        returns (uint256 nativePriceQuote, uint256 targetChainRefundPerGasUnused);
 }
 
 /// @title WormholeAdapter
@@ -106,7 +105,8 @@ contract WormholeAdapter is BaseAdapter {
     /// @param sourceChain Wormhole source chain identifier.
     function receiveWormholeMessages(
         bytes memory payload,
-        bytes[] memory /* additionalMessages */,
+        bytes[] memory,
+        /* additionalMessages */
         bytes32 sourceAddress,
         uint16 sourceChain,
         bytes32 /* deliveryHash */
