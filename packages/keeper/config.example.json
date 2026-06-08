@@ -1,0 +1,26 @@
+{
+  "chains": [
+    {
+      "chainId": 11155111,
+      "name": "sepolia",
+      "rpc": "https://rpc.sepolia.org",
+      "router": "0x0000000000000000000000000000000000000001",
+      "finality": {
+        "type": "blocks",
+        "depth": 5
+      }
+    },
+    {
+      "chainId": 84532,
+      "name": "base-sepolia",
+      "rpc": "https://sepolia.base.org",
+      "router": "0x0000000000000000000000000000000000000001",
+      "finality": {
+        "type": "finalized"
+      }
+    }
+  ],
+  "keeperPrivateKey": "0x0000000000000000000000000000000000000000000000000000000000000001",
+  "ackTimeoutMs": 600000,
+  "pollIntervalMs": 5000
+}
