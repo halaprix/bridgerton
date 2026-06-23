@@ -33,6 +33,9 @@ contract Router is IRouter, Ownable {
     /// @notice Thrown when an unauthorized adapter address is used to send a message.
     error AdapterNotAllowed();
 
+    /// @notice Thrown when caller is not the original message sender.
+    error NotSender();
+
     /// @notice Thrown when invoking a stub function reserved for follow-up implementation.
     error NotImplemented();
 
@@ -124,9 +127,20 @@ contract Router is IRouter, Ownable {
     }
 
     /// @notice Retries sending a cross-chain message using a new adapter.
-    /// @dev implemented in a follow-up
-    function retryMessage(MessageLib.Message calldata, address) external payable override {
-        revert NotImplemented();
+    /// @dev Only callable by the original sender of the message. The message must be in Sent status
+    /// (not yet acknowledged). The same messageId is re-sent, potentially through a different allowed adapter.
+    /// Destination-side idempotency ensures that duplicate deliveries are safely handled.
+    /// @param m The original Message struct to retry, including sender, receiver, payload, and nonce.
+    /// @param adapter Address of the new adapter to attempt relay through this time.
+    function retryMessage(MessageLib.Message calldata m, address adapter) external payable override {
+        bytes32 id = MessageLib.id(m);
+        if (_status[id] != MessageStatus.Sent) revert InvalidStatus();
+        if (m.sender != msg.sender) revert NotSender();
+        if (!allowedAdapters[adapter]) revert AdapterNotAllowed();
+
+        IMessageAdapter(adapter).sendMessage{value: msg.value}(m.dstChainId, MessageLib.encode(m));
+
+        emit MessageRetried(id, adapter);
     }
 
     /// @notice Delivers a cross-chain message on the destination chain.
