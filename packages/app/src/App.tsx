@@ -1,5 +1,7 @@
+import { useState } from 'react'
 import { useAccount, useConnect, useDisconnect } from 'wagmi'
 import { injected } from 'wagmi/connectors'
+import { SendForm } from './components/SendForm'
 
 function ConnectControls() {
   const { address, isConnected } = useAccount()
@@ -25,6 +27,12 @@ function ConnectControls() {
 }
 
 export default function App() {
+  const [lastSent, setLastSent] = useState<{
+    messageId: `0x${string}`
+    srcChainId: number
+    dstChainId: number
+  } | null>(null)
+
   return (
     <>
       <header>
@@ -35,7 +43,15 @@ export default function App() {
       <main style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
         <ConnectControls />
 
-        {/* <SendForm /> mounts here (next task) */}
+        <SendForm onSent={setLastSent} />
+
+        {lastSent && (
+          <section>
+            <h2>Last message</h2>
+            <p>{`${lastSent.messageId.slice(0, 6)}…${lastSent.messageId.slice(-4)}`}</p>
+            {/* <MessageStatus /> mounts here (next task) */}
+          </section>
+        )}
       </main>
     </>
   )
