@@ -121,4 +121,49 @@ describe('pipeline', () => {
     expect(result2).toEqual({ acked: 1, dropped: 0, deferred: 0 });
     expect(queue.size()).toBe(0);
   });
+
+  it('pipeline end-to-end with fake deps: 3 observations — one final+verified (acked), one not final (deferred), one verify-null (dropped)', async () => {
+    // Test: single tick processing multiple observations with different outcomes
+    const obs1Final: Observation = {
+      ...sampleObservation,
+      messageId: '0x1111111111111111111111111111111111111111111111111111111111111111',
+      blockNumber: 100n,
+    };
+
+    const obs2NotFinal: Observation = {
+      ...sampleObservation,
+      messageId: '0x2222222222222222222222222222222222222222222222222222222222222222',
+      blockNumber: 115n, // Recent block, not final yet (needs 10 more blocks)
+    };
+
+    const obs3Reorg: Observation = {
+      ...sampleObservation,
+      messageId: '0x3333333333333333333333333333333333333333333333333333333333333333',
+      blockNumber: 105n,
+    };
+
+    const { deps, queue, verifyMock } = createMockDeps();
+
+    // obs3 will fail verification (reorg scenario)
+    verifyMock.mockImplementation(async (o: Observation) => {
+      if (o.messageId === obs3Reorg.messageId) {
+        return null;
+      }
+      return {
+        messageId: o.messageId,
+        dstChainId: BigInt(o.dstChainId),
+        success: o.success,
+        returnDataHash: o.returnDataHash,
+      };
+    });
+
+    queue.push(obs1Final);
+    queue.push(obs2NotFinal);
+    queue.push(obs3Reorg);
+
+    const result = await tick(deps);
+
+    expect(result).toEqual({ acked: 1, dropped: 1, deferred: 1 });
+    expect(queue.size()).toBe(1); // obs2NotFinal stays queued
+  });
 });

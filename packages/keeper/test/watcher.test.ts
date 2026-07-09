@@ -214,4 +214,55 @@ describe('createWatcher', () => {
     await vi.advanceTimersByTimeAsync(3000);
     expect(client.getLogs).toHaveBeenCalledTimes(1);
   });
+
+  it('watcher resume: start -> tick with logs -> stop -> start again does NOT rescan already scanned blocks', async () => {
+    // Test: getLogs fromBlock strictly increases across restart of the SAME watcher instance
+    const client: WatcherClient = {
+      getBlockNumber: vi
+        .fn()
+        .mockResolvedValueOnce(100n) // start() first async call
+        .mockResolvedValueOnce(105n) // tick 1 after first start
+        .mockResolvedValueOnce(110n) // start() second async call (after resume)
+        .mockResolvedValueOnce(110n), // tick 1 after second start
+      getLogs: vi
+        .fn()
+        .mockResolvedValueOnce([cannedLog]) // tick 1 logs
+        .mockResolvedValueOnce([]), // tick after resume
+    };
+
+    const observations: Observation[] = [];
+    const watcher = createWatcher({
+      client,
+      cfg: mockConfig,
+      srcChainId: 11155111,
+      pollIntervalMs: 1000,
+      onObservation: (o) => observations.push(o),
+    });
+
+    // First start -> tick
+    watcher.start();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(client.getLogs).toHaveBeenNthCalledWith(1, {
+      address: mockConfig.router,
+      event: messageExecutedEvent,
+      fromBlock: 101n,
+      toBlock: 105n,
+    });
+    expect(watcher.lastScannedBlock()).toBe(105n);
+
+    // Stop
+    watcher.stop();
+
+    // Resume and tick
+    watcher.start();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(client.getLogs).toHaveBeenNthCalledWith(2, {
+      address: mockConfig.router,
+      event: messageExecutedEvent,
+      fromBlock: 106n, // Continues from 105 + 1, NOT from 100
+      toBlock: 110n,
+    });
+    expect(watcher.lastScannedBlock()).toBe(110n);
+    expect(observations).toHaveLength(1); // Only the first tick's log
+  });
 });

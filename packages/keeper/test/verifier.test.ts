@@ -149,4 +149,31 @@ describe('verify', () => {
 
     expect(result).toBeNull();
   });
+
+  it('verifier reorg simulation: statusOf resolves 2 (Delivered) but receiptOf returnDataHash differs => null', async () => {
+    // Test: reorg scenario where status claims delivered but receipt data contradicts observation
+    const stateReceipt = {
+      messageId: mockMessageId,
+      dstChainId: 84532n,
+      success: true,
+      returnDataHash: '0x9999990000000000000000000000000000000000000000000000000000000000' as const, // Different
+    };
+    const client = createMockClient(2, stateReceipt);
+
+    const result = await verify(client, cannedObservation, routerAddress);
+
+    expect(result).toBeNull();
+  });
+
+  it('verifier reorg simulation: statusOf throws RPC error => verify returns null cleanly', async () => {
+    // Test: verify() catches errors from readContract and returns null instead of rejecting
+    const client: VerifierClient = {
+      readContract: vi.fn().mockRejectedValue(new Error('RPC node timeout')),
+    };
+
+    // This should NOT reject; it should return null
+    const result = await verify(client, cannedObservation, routerAddress);
+
+    expect(result).toBeNull();
+  });
 });
