@@ -68,6 +68,7 @@ interface IRouter {
 
     /// @notice Delivers a cross-chain message on the destination chain.
     /// @dev Callable only by allowed adapters. Idempotent: reverts if the messageId has already been delivered.
+    /// Reverts with WrongDestinationChain if message is addressed to another chain.
     /// Decodes the message and executes it on the receiver contract, then emits MessageReceived and MessageExecuted.
     /// @param message The Message struct to deliver, containing source chain, destination chain, sender, receiver, and payload.
     function deliver(MessageLib.Message calldata message) external;

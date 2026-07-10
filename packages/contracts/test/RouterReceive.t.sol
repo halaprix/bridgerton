@@ -89,6 +89,21 @@ contract RouterReceiveTest is Test {
         router.deliver(m);
     }
 
+    function test_RevertWhen_DeliverWrongChain() public {
+        MessageLib.Message memory m = MessageLib.Message({
+            srcChainId: SRC_CHAIN_ID,
+            dstChainId: DST_CHAIN_ID, // 20 != LOCAL_CHAIN_ID (1)
+            sender: address(0x123),
+            receiver: address(receiver),
+            nonce: 1,
+            payload: abi.encode("wrong chain payload")
+        });
+
+        vm.prank(address(adapter));
+        vm.expectRevert(Router.WrongDestinationChain.selector);
+        router.deliver(m);
+    }
+
     function test_DeliverIsIdempotent() public {
         MessageLib.Message memory m = _createSampleMessage();
 

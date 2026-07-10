@@ -48,6 +48,9 @@ contract Router is IRouter, Ownable {
     /// @notice Thrown when an acknowledgment signature does not match the designated keeper.
     error InvalidKeeperSignature();
 
+    /// @notice Thrown when a message delivery is attempted for a destination chain other than localChainId.
+    error WrongDestinationChain();
+
     /// @notice Emitted when an adapter's authorization status is updated.
     /// @param adapter Address of the message adapter.
     /// @param allowed True if adapter is authorized, false otherwise.
@@ -145,11 +148,15 @@ contract Router is IRouter, Ownable {
 
     /// @notice Delivers a cross-chain message on the destination chain.
     /// @dev Callable only by allowed adapters. Idempotent: reverts if the messageId has already been delivered.
+    /// Reverts with WrongDestinationChain if message is addressed to another chain.
     /// Decodes the message and executes it on the receiver contract, then emits MessageReceived and MessageExecuted.
     /// @param m The Message struct to deliver, containing source chain, destination chain, sender, receiver, and payload.
     function deliver(MessageLib.Message calldata m) external override {
         if (!allowedAdapters[msg.sender]) {
             revert AdapterNotAllowed();
+        }
+        if (m.dstChainId != localChainId) {
+            revert WrongDestinationChain();
         }
 
         bytes32 id = MessageLib.id(m);
