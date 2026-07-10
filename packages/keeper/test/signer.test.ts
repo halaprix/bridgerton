@@ -44,4 +44,33 @@ describe('signer', () => {
       expect(recoveredAddress).toBe(account.address);
     });
   });
+
+  describe('signer pinned vector (byte-compatibility guard)', () => {
+    it('ABI encoding matches pinned values for Router.sol compatibility', async () => {
+      // This test freezes the ABI encoding forever.
+      // If this test breaks, the on-chain ACK scheme compatibility broke;
+      // do not update the constants without changing Router.sol accordingly.
+
+      const receipt: AckReceipt = {
+        messageId: '0x1111111111111111111111111111111111111111111111111111111111111111',
+        dstChainId: 2n,
+        success: true,
+        returnDataHash: '0x2222222222222222222222222222222222222222222222222222222222222222',
+      };
+
+      // Computed via: ackDigest(receipt) and signAck(receipt, account)
+      // with privateKey 0x0000000000000000000000000000000000000000000000000000000000000001
+      // If this test breaks, the on-chain ACK scheme compatibility broke;
+      // do not update the constants without changing Router.sol accordingly.
+      const PINNED_DIGEST = '0x7e3a8775113dfb479de55adad0ecf8576f0334f6a07d3d9f43b361b1c7873bcb' as const;
+      const PINNED_SIGNATURE = '0xbb0f2d2187bcbf1b61d21992be63827e8df178313ea28cb97877984eeb81787a7ce926f3010e3514ee2a236c743d58f76e1fef4ef6cecf78f70ba223df7d53241b' as const;
+
+      const testAccount = privateKeyToAccount('0x0000000000000000000000000000000000000000000000000000000000000001');
+      const digest = ackDigest(receipt);
+      const signature = await signAck(receipt, testAccount);
+
+      expect(digest).toBe(PINNED_DIGEST);
+      expect(signature).toBe(PINNED_SIGNATURE);
+    });
+  });
 });
