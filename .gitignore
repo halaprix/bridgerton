@@ -6,3 +6,4 @@ coverage/
 packages/contracts/cache/
 packages/contracts/out/
 packages/contracts/broadcast/
+.e2e-tmp/
