@@ -137,4 +137,27 @@ contract LayerZeroAdapterTest is Test {
         vm.expectRevert(Ownable.Unauthorized.selector);
         adapter.setLane(5, 500);
     }
+
+    function test_DefaultExecutorOptions() public view {
+        bytes memory expected = hex"0003010011010000000000000000000000000007a120";
+        assertEq(adapter.executorOptions(), expected, "executorOptions mismatch");
+    }
+
+    function test_SetExecutorOptions() public {
+        bytes memory newOptions = hex"00030100110100000000000000000000000000030d40";
+        vm.expectEmit(true, true, true, true, address(adapter));
+        emit LayerZeroAdapter.ExecutorOptionsSet(newOptions);
+
+        vm.prank(owner);
+        adapter.setExecutorOptions(newOptions);
+
+        assertEq(adapter.executorOptions(), newOptions, "new executorOptions mismatch");
+    }
+
+    function test_OnlyOwnerSetsExecutorOptions() public {
+        bytes memory newOptions = hex"00030100110100000000000000000000000000030d40";
+        vm.prank(address(0xdead));
+        vm.expectRevert(Ownable.Unauthorized.selector);
+        adapter.setExecutorOptions(newOptions);
+    }
 }

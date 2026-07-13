@@ -77,6 +77,11 @@ contract LayerZeroAdapter is BaseAdapter {
     /// @notice Bidirectional mapping from LayerZero Endpoint ID (EID) to EVM chain ID.
     mapping(uint32 => uint64) public eidToChain;
 
+    /// @notice Default execution options byte payload (type-3 options, lzReceive gas 500,000).
+    /// @dev Option format: uint16 type=3 (0x0003), uint8 worker id 1 (0x01), uint16 option size 17 (0x0011),
+    /// uint8 option type 1 lzReceive (0x01), uint128 gas 500,000 (0x0000000000000000000000000007a120).
+    bytes public executorOptions = hex"0003010011010000000000000000000000000007a120";
+
     /// @notice Thrown when an EVM chain ID or LayerZero EID lane is not configured.
     /// @param chainId EVM chain ID or cast EID that lacks lane configuration.
     error LaneNotConfigured(uint64 chainId);
@@ -88,6 +93,10 @@ contract LayerZeroAdapter is BaseAdapter {
     /// @param chainId Canonical EVM chain ID.
     /// @param eid LayerZero Endpoint ID.
     event LaneSet(uint64 indexed chainId, uint32 indexed eid);
+
+    /// @notice Emitted when custom execution options are updated.
+    /// @param options New execution options byte payload.
+    event ExecutorOptionsSet(bytes options);
 
     /// @notice Constructs the LayerZeroAdapter contract.
     /// @param router_ Address of the local Bridgerton Router contract.
@@ -107,6 +116,14 @@ contract LayerZeroAdapter is BaseAdapter {
         emit LaneSet(chainId, eid);
     }
 
+    /// @notice Configures custom execution options for LayerZero message delivery.
+    /// @dev Only callable by contract owner. Emits ExecutorOptionsSet event.
+    /// @param options Execution options byte payload.
+    function setExecutorOptions(bytes calldata options) external onlyOwner {
+        executorOptions = options;
+        emit ExecutorOptionsSet(options);
+    }
+
     /// @notice Estimates native gas fee required to transport a message via LayerZero V2.
     /// @param dstChainId Target destination EVM chain ID.
     /// @param encodedMessage ABI-encoded MessageLib.Message payload.
@@ -120,7 +137,7 @@ contract LayerZeroAdapter is BaseAdapter {
                 dstEid: eid,
                 receiver: remoteAdapters[dstChainId],
                 message: encodedMessage,
-                options: "",
+                options: executorOptions,
                 payInLzToken: false
             }),
             address(this)
@@ -163,7 +180,7 @@ contract LayerZeroAdapter is BaseAdapter {
                 dstEid: eid,
                 receiver: remoteAdapters[dstChainId],
                 message: encodedMessage,
-                options: "",
+                options: executorOptions,
                 payInLzToken: false
             }),
             msg.sender
