@@ -12,6 +12,23 @@ The keeper service orchestrates a six-stage pipeline to reliably acknowledge cro
 **Principle:** Events are never trusted immediately. Observations advance through the pipeline only after finality is confirmed and contract state is re-verified.
 
 <!-- DIAGRAM: keeper-pipeline -->
+```mermaid
+flowchart TD
+    W["Watcher<br/><i>polls getLogs for MessageExecuted per destination chain</i>"]
+    Q["Observation Queue<br/><i>in-memory FIFO, dedup by messageId</i>"]
+    F["Finality Monitor<br/><i>per-chain policy: block depth or 'finalized' tag</i>"]
+    V["Verifier<br/><i>re-reads statusOf/receiptOf from contract state</i>"]
+    S["Signer<br/><i>EIP-191 signature over the ACK digest</i>"]
+    A["Ack Sender<br/><i>acknowledge(receipt, sig) tx on the source Router</i>"]
+
+    W -->|Observation| Q
+    Q -->|final only| F
+    F --> V
+    V -->|"AckReceipt"| S
+    V -.->|"mismatch / reorg → drop"| Q
+    S -->|signature| A
+    A -->|"status: Sent → Acknowledged"| DONE(["source Router updated"])
+```
 
 ## Configuration
 

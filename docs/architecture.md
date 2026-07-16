@@ -45,7 +45,7 @@ flowchart LR
 
 The Bridgerton system comprises four distinct layers:
 
-1. **User Contracts** – Applications that call `Router.send()` to initiate messages and implement `IBridgertonReceiver` to handle incoming messages.
+1. **User Contracts** – Applications that call `Router.sendMessage()` to initiate messages and implement `IBridgertonReceiver` to handle incoming messages.
 
 2. **Router (On-Chain)** – One instance per chain. Owns all protocol logic: message ID generation, idempotency, receipt management, and receiver execution.
 
@@ -59,13 +59,13 @@ The Router is the sole authority over the Bridgerton protocol on each chain. It 
 
 - **Message ID generation:** Deterministic, non-sequential. `messageId = keccak256(abi.encode(srcChainId, dstChainId, sender, receiver, nonce, payloadHash))`. This allows retries on different adapters without reordering.
 
-- **Outgoing message routing:** When a user calls `send()`, the Router generates a messageId, stores a receipt, emits `MessageSent`, and calls the selected adapter's `send()` method. The adapter never validates or changes the payload—it only moves bytes.
+- **Outgoing message routing:** When a user calls `sendMessage()`, the Router generates a messageId, stores a receipt, emits `MessageSent`, and calls the selected adapter's `sendMessage()` method. The adapter never validates or changes the payload—it only moves bytes.
 
-- **Incoming message execution and idempotency:** When the adapter relays a message to the destination Router's `receive()` function, the Router checks if the messageId has been executed before. If yes, the call reverts (idempotent). If no, the Router executes the receiver contract under try/catch, stores the result (success flag and return data hash), emits `MessageReceived` and `MessageExecuted`, and queues an acknowledgement.
+- **Incoming message execution and idempotency:** When the adapter relays a message to the destination Router's `deliver()` function, the Router checks if the messageId has been executed before. If yes, the call reverts (idempotent). If no, the Router executes the receiver contract under try/catch, stores the result (success flag and return data hash), emits `MessageReceived` and `MessageExecuted`, and queues an acknowledgement.
 
 - **Acknowledgement processing:** The Router accepts signed ACKs from the keeper and transitions message state from `Delivered` to `Acknowledged`. A receipt tracks all states: `None → Sent (source) / Delivered (destination) → Acknowledged (source)`.
 
-- **Retry semantics:** If a sender's ACK timeout expires without an acknowledgement, it may call `retryMessage(messageId)` with the same or a different adapter. The destination Router will reject re-execution (idempotency) but will re-emit `MessageExecuted`, triggering the keeper to sign and relay a fresh ACK.
+- **Retry semantics:** If a sender's ACK timeout expires without an acknowledgement, it may call `retryMessage(message, adapter)` — re-submitting the original message struct, whose id is unchanged — through the same or a different allowed adapter. If the first attempt never landed, the retry delivers normally; if it did land, the destination Router rejects the duplicate (`AlreadyDelivered`) and the already-stored receipt remains the basis for the keeper's ACK.
 
 **Why the Router owns all logic:** Centralizing the protocol logic in the Router ensures that every chain agrees on the same message ID scheme, execution rules, and state machine. This eliminates adapter-specific bugs and makes the system predictable.
 
@@ -74,10 +74,10 @@ The Router is the sole authority over the Bridgerton protocol on each chain. It 
 Adapters are the transport layer. They inherit from `BaseAdapter` and implement two critical interface points:
 
 - **BaseAdapter shape:**
-  - `router`: Immutable address of the Router that owns this adapter. All calls to `send()` must originate from the Router.
-  - `send(dstLaneId, receiver, payload)`: Called exclusively by the Router. The adapter never validates the payload; it only encodes, relays, and trusts the cross-chain transport.
-  - `trustedRemotes`: Mapping of destination lane IDs to trusted peer adapter addresses. This prevents spoofed messages from untrusted sources.
-  - `laneIdMapping`: Maps the Router's internal `dstChainId` to the adapter's protocol-specific chain ID (e.g., Chainlink CCIP chain selectors or LayerZero chain IDs).
+  - `router`: Immutable address of the Router that owns this adapter. All calls to `sendMessage()` must originate from the Router.
+  - `sendMessage(dstChainId, encodedMessage)`: Called exclusively by the Router. The adapter never validates the payload; it only relays the encoded message bytes over its transport.
+  - `remoteAdapters`: Mapping of canonical chain ids to trusted peer adapter addresses (bytes32). This prevents spoofed messages from untrusted sources.
+  - Lane mapping (`setLane`): maps the canonical `chainId` to the adapter's protocol-specific lane id (CCIP chain selector, LayerZero eid, or Wormhole chain id), in both directions.
 
 - **Why adapters stay thin:**
   - No message validation. Adapters do not inspect or reject payloads.
@@ -85,7 +85,7 @@ Adapters are the transport layer. They inherit from `BaseAdapter` and implement 
   - No state machine. Adapters are stateless relayers; they do not track delivery status.
   - Single responsibility: Move bytes from one chain to another, with per-adapter lane-id mapping as the sole configuration concern.
 
-New adapters are 50–100 lines: glue code that calls the external bridge SDK, maps chain IDs, and enforces router/trusted-remote checks. No redesign of the Router needed.
+New adapters are 50–100 lines: glue code that calls a minimal hand-vendored endpoint interface, maps lane ids, and enforces router/trusted-remote checks. No redesign of the Router needed.
 
 ## 5. Message Lifecycle
 
@@ -100,8 +100,8 @@ Every message progresses through a finite set of states:
 
 State transitions:
 ```
-None → Sent (source Router.send)
-     → Delivered (destination Router.receive)
+None → Sent (source Router.sendMessage)
+     → Delivered (destination Router.deliver)
      → Acknowledged (source Router.acknowledge)
 ```
 
@@ -155,6 +155,7 @@ sequenceDiagram
     Adapter->>Router: deliver(decode(payload))
     deactivate Adapter
     activate Router
+    Router->>Router: require m.dstChainId == localChainId
     Router->>Router: id = MessageLib.id(m), require status[id] == None
     Router->>Router: status[id] = Delivered
     Note over Router: emit MessageReceived(id, srcChainId, receiver)
@@ -172,7 +173,7 @@ sequenceDiagram
 ```
 
 1. Destination adapter receives relayed bytes from the cross-chain bridge and calls `Router.receive(srcChainId, adapter, messageId, sender, receiver, payload)`.
-2. Destination Router checks if `messageId` is already in `deliveredMessages`. If yes, revert (idempotent rejection).
+2. Destination Router checks if `messageId` already has a non-`None` status. If yes, revert (idempotent rejection).
 3. Router executes the receiver: `try IBridgertonReceiver(receiver).onBridgertonMessage(messageId, srcChainId, sender, payload)`.
 4. If the call succeeds, Router stores `(status: Delivered, success: true, returnDataHash: keccak256(returnData))`.
 5. If the call reverts, Router catches the revert, stores `(status: Delivered, success: false, returnDataHash: 0)`, and does NOT fail the transaction.
@@ -239,8 +240,8 @@ If a sender does not receive an acknowledgement within a configurable timeout, i
 
 1. Sender calls `Router.retryMessage(messageId)` on the source chain, optionally specifying a different adapter.
 2. Router checks that the original message was in `Sent` status and has not been `Acknowledged`.
-3. Router emits `MessageRetried(messageId, newAdapter)` and calls the new adapter's `send()` method with the same payload.
-4. Destination Router receives the relayed message and checks idempotency: the messageId is already in `deliveredMessages`, so it reverts the `receive()` call.
+3. Router emits `MessageRetried(messageId, newAdapter)` and calls the new adapter's `sendMessage()` method with the same payload.
+4. Destination Router receives the relayed message and checks idempotency: the messageId already has a non-`None` status, so it reverts the `deliver()` call.
 5. Destination Router does **not** re-execute the receiver. The receipt is unchanged.
 6. Keeper observes the original `MessageExecuted` event (from the first delivery, not the retry), re-attests to the same outcome, and sends the ACK.
 
@@ -336,7 +337,7 @@ The Bridgerton protocol's minimalist design makes it extensible without requirin
 
 - **Token transfers via ITokenAdapter:** Message payloads can encode token transfer intent. A new `ITokenAdapter` interface allows receivers to unpack and execute token moves (e.g., minting, burning, or fee deductions) deterministically. Tokens stay in the payload; the Router never touches them.
 
-- **Routing policies:** The Router's `send()` method can be enhanced to accept a routing policy (e.g., "use the cheapest bridge," "use redundant adapters," or "failover to LayerZero if Chainlink is down"). The Router selects the adapter(s) and relays accordingly, all without changing the message format or idempotency scheme.
+- **Routing policies:** The Router's `sendMessage()` method can be enhanced to accept a routing policy (e.g., "use the cheapest bridge," "use redundant adapters," or "failover to LayerZero if Chainlink is down"). The Router selects the adapter(s) and relays accordingly, all without changing the message format or idempotency scheme.
 
 - **Failover and adaptive routing:** If an adapter's cross-chain bridge is congested, the keeper can trigger a retry on a different adapter and bias future sends toward the healthier bridge. The Finality Monitor and Verifier can be extended to detect stuck messages and escalate.
 
