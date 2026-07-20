@@ -5,7 +5,7 @@ import { loadConfig } from './config.js';
 import { tick } from './pipeline.js';
 import { ObservationQueue } from './queue.js';
 import { signAck } from './signer.js';
-import { verify } from './verifier.js';
+import { verify, type VerifierClient } from './verifier.js';
 import { createWatcher, type WatcherClient } from './watcher.js';
 
 /** Entrypoint for starting the Bridgerton keeper daemon. */
@@ -49,7 +49,7 @@ setInterval(async () => {
       },
       verify: (o) =>
         verify(
-          publicClients.get(o.dstChainId)! as any,
+          publicClients.get(o.dstChainId)! as unknown as VerifierClient,
           o,
           cfg.chains.find((c) => c.chainId === o.dstChainId)!.router,
         ),

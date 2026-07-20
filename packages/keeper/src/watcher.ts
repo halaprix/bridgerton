@@ -18,7 +18,11 @@ export interface WatcherClient {
     event: (typeof routerAbi)[number];
     fromBlock: bigint;
     toBlock: bigint;
-  }): Promise<any[]>;
+  }): Promise<Array<{
+    args: { messageId: `0x${string}`; success: boolean; returnDataHash: `0x${string}` };
+    transactionHash: `0x${string}`;
+    blockNumber: bigint;
+  }>>;
 }
 
 /**

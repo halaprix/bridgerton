@@ -24,8 +24,8 @@ export interface AckWallet {
       },
       `0x${string}`,
     ];
-    chain?: any;
-    account?: any;
+    chain?: unknown;
+    account?: unknown;
   }): Promise<`0x${string}`>;
 }
 
