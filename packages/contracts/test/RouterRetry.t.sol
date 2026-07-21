@@ -80,10 +80,7 @@ contract RouterRetryTest is Test {
 
     function test_RevertWhen_RetryAcknowledged() public {
         MessageLib.Receipt memory r = MessageLib.Receipt({
-            messageId: sentMessageId,
-            dstChainId: DST_CHAIN_ID,
-            success: true,
-            returnDataHash: keccak256("result")
+            messageId: sentMessageId, dstChainId: DST_CHAIN_ID, success: true, returnDataHash: keccak256("result")
         });
 
         bytes32 digest = MessageLib.receiptDigest(r);

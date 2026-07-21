@@ -7,10 +7,8 @@ import {LocalRelayAdapter} from "../test/e2e/LocalRelayAdapter.sol";
 
 contract DeployLocal is Script {
     function run() external returns (address routerAddr, address adapterAddr) {
-        uint256 deployerPrivateKey = vm.envOr(
-            "PRIVATE_KEY",
-            uint256(0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80)
-        );
+        uint256 deployerPrivateKey =
+            vm.envOr("PRIVATE_KEY", uint256(0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80));
         address deployer = vm.addr(deployerPrivateKey);
 
         uint64 localChainId = uint64(vm.envOr("CHAIN_ID_LOCAL", block.chainid));

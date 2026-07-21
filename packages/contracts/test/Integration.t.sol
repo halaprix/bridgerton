@@ -26,7 +26,14 @@ contract LoopbackAdapter is BaseAdapter {
         dropMessages = drop_;
     }
 
-    function _transport(uint64 /* dstChainId */, bytes calldata encodedMessage) internal override {
+    function _transport(
+        uint64,
+        /* dstChainId */
+        bytes calldata encodedMessage
+    )
+        internal
+        override
+    {
         if (dropMessages) {
             return;
         }
@@ -40,7 +47,16 @@ contract LoopbackAdapter is BaseAdapter {
         _deliverToRouter(m);
     }
 
-    function estimateFee(uint64 /* dstChainId */, bytes calldata /* message */) external pure override returns (uint256) {
+    function estimateFee(
+        uint64,
+        /* dstChainId */
+        bytes calldata /* message */
+    )
+        external
+        pure
+        override
+        returns (uint256)
+    {
         return 0;
     }
 }
