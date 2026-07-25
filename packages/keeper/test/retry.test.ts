@@ -94,4 +94,31 @@ describe('AckTimeoutTracker', () => {
     const expired = tracker.findExpired(2000);
     expect(expired).toEqual([]);
   });
+
+  it('rearm resets the clock and clears the reported flag', () => {
+    const tracker = new AckTimeoutTracker(timeoutMs);
+    tracker.recordSent(messageId, srcChainId, 0);
+
+    expect(tracker.findExpired(timeoutMs)).toHaveLength(1);
+    // Reported: not returned again.
+    expect(tracker.findExpired(timeoutMs * 5)).toEqual([]);
+
+    tracker.rearm(messageId, 2000);
+    expect(tracker.findExpired(2000 + timeoutMs - 1)).toEqual([]);
+    const expired = tracker.findExpired(2000 + timeoutMs);
+    expect(expired).toHaveLength(1);
+    expect(expired[0].sentAt).toBe(2000);
+  });
+
+  it('rearm is a no-op for acknowledged or unknown messages', () => {
+    const tracker = new AckTimeoutTracker(timeoutMs);
+    tracker.recordSent(messageId, srcChainId, 0);
+    tracker.recordAcked(messageId);
+
+    tracker.rearm(messageId, 2000);
+    expect(tracker.findExpired(2000 + timeoutMs)).toEqual([]);
+
+    tracker.rearm('0x9999999999999999999999999999999999999999999999999999999999999999', 0);
+  });
+
 });

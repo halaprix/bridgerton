@@ -8,14 +8,16 @@ The demo allows users to:
 
 1. Connect a wallet (MetaMask or other injected provider)
 2. Select a source and destination chain
-3. Send a message from one chain to another via an authorized Bridgerton adapter
-4. Track the message's status as it progresses through the pipeline
+3. Send a message through one or more authorized Bridgerton adapters with an M-of-N delivery quorum
+4. Track the message's status — including per-bridge delivery progress — as it moves through the pipeline
+5. Manually retry a stalled message through an unused bridge
 
 Message statuses are fetched directly from the Router contracts:
 
 - **Pending** — Message sent on source chain, awaiting delivery on destination.
-- **Delivered** — Message received and executed on destination chain.
-- **Acknowledged** — Keeper has signed and relayed the execution receipt back to the source chain.
+- **Delivering (x/n)** — Bridge deliveries are accumulating below the quorum threshold (`deliveryCountOf`).
+- **Delivered** — Quorum met; message executed on destination chain.
+- **Acknowledged** — Keepers have signed and relayed the execution receipt back to the source chain.
 
 The status component queries both source and destination routers every 5 seconds to reflect the message lifecycle in real-time.
 
@@ -53,7 +55,9 @@ pnpm --filter @bridgerton/app preview
 
 ## Architecture
 
-- **SendForm** — UI for composing and sending a cross-chain message. Calls `router.sendMessage()` via the selected adapter.
-- **MessageStatus** — Queries source and destination routers' `statusOf()` functions and displays the message lifecycle.
-- **chains.ts** — Defines supported networks, router addresses, and viem chain configs.
-- **routerAbi.ts** — ABI for Router.statusOf() calls and status label mapping.
+- **SendForm** — UI for composing and sending a cross-chain message. Multi-selects bridges, clamps the quorum threshold, batches per-adapter `estimateFee` quotes, and calls the quorum `sendMessage` overload with explicit `fees[]`.
+- **MessageStatus** — Queries `statusOf()` on both routers plus `deliveryCountOf()` on the destination; display precedence lives in pure `status.ts`.
+- **RetryButton** — Appears while the source is Sent and the quorum is unmet; retries via an unused bridge at its quoted fee (`retryMessage`).
+- **chains.ts** — Defines supported networks, router addresses, adapter maps, and viem chain configs.
+- **routerAbi.ts** — Router/adapter ABI fragments and status label mapping.
+- **quorum.ts / status.ts** — Pure helpers (adapter parsing, threshold clamping, status derivation) covered by vitest.

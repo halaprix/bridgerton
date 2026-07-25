@@ -87,7 +87,7 @@ contract IntegrationTest is Test {
         uint64 nonce
     );
     event MessageReceived(bytes32 indexed messageId, uint64 indexed srcChainId, address indexed receiver);
-    event MessageExecuted(bytes32 indexed messageId, bool success, bytes32 returnDataHash);
+    event MessageExecuted(bytes32 indexed messageId, uint64 indexed srcChainId, bool success, bytes32 returnDataHash);
     event MessageAcknowledged(bytes32 indexed messageId, bool success);
     event MessageRetried(bytes32 indexed messageId, address indexed adapter);
 
@@ -114,11 +114,12 @@ contract IntegrationTest is Test {
         receiverB = new MockReceiver();
     }
 
-    function _signReceipt(MessageLib.Receipt memory r) internal pure returns (bytes memory) {
+    function _signReceipt(MessageLib.Receipt memory r) internal pure returns (bytes[] memory sigs) {
         bytes32 digest = MessageLib.receiptDigest(r);
         bytes32 ethSignedDigest = ECDSA.toEthSignedMessageHash(digest);
         (uint8 v, bytes32 rSig, bytes32 sSig) = vm.sign(KEEPER_PK, ethSignedDigest);
-        return abi.encodePacked(rSig, sSig, v);
+        sigs = new bytes[](1);
+        sigs[0] = abi.encodePacked(rSig, sSig, v);
     }
 
     function test_FullLifecycle_Delivered_ThenAcked() public {
@@ -136,7 +137,7 @@ contract IntegrationTest is Test {
         assertTrue(rB.success);
         assertEq(rB.returnDataHash, keccak256(abi.encode("ok")));
 
-        bytes memory sig = _signReceipt(rB);
+        bytes[] memory sig = _signReceipt(rB);
 
         vm.expectEmit(true, true, true, true);
         emit MessageAcknowledged(messageId, true);
@@ -167,7 +168,7 @@ contract IntegrationTest is Test {
         assertFalse(rB.success);
         assertEq(rB.returnDataHash, bytes32(0));
 
-        bytes memory sig = _signReceipt(rB);
+        bytes[] memory sig = _signReceipt(rB);
 
         routerA.acknowledge(rB, sig);
 
@@ -207,6 +208,7 @@ contract IntegrationTest is Test {
             sender: userA,
             receiver: address(receiverB),
             nonce: 1,
+            quorum: 1,
             payload: payload
         });
         assertEq(MessageLib.id(msgToRetry), messageId);
@@ -219,7 +221,7 @@ contract IntegrationTest is Test {
         MessageLib.Receipt memory rB = routerB.receiptOf(messageId);
         assertTrue(rB.success);
 
-        bytes memory sig = _signReceipt(rB);
+        bytes[] memory sig = _signReceipt(rB);
         routerA.acknowledge(rB, sig);
 
         assertEq(uint8(routerA.statusOf(messageId)), uint8(MessageStatus.Acknowledged));
@@ -232,7 +234,7 @@ contract IntegrationTest is Test {
         bytes32 messageId = routerA.sendMessage(CHAIN_B, address(receiverB), payload, address(adapterA1));
 
         MessageLib.Receipt memory rB = routerB.receiptOf(messageId);
-        bytes memory sig = _signReceipt(rB);
+        bytes[] memory sig = _signReceipt(rB);
 
         routerA.acknowledge(rB, sig);
         assertEq(uint8(routerA.statusOf(messageId)), uint8(MessageStatus.Acknowledged));
@@ -243,6 +245,7 @@ contract IntegrationTest is Test {
             sender: userA,
             receiver: address(receiverB),
             nonce: 1,
+            quorum: 1,
             payload: payload
         });
 
@@ -273,11 +276,121 @@ contract IntegrationTest is Test {
             sender: userA,
             receiver: address(receiverB),
             nonce: 99,
+            quorum: 1,
             payload: payload
         });
 
         vm.prank(address(adapterB1));
         vm.expectRevert(Router.WrongDestinationChain.selector);
         routerB.deliver(m);
+    }
+
+    /// @dev Deploys and wires an additional loopback adapter pair between routerA and routerB.
+    function _newAdapterPair() internal returns (LoopbackAdapter a, LoopbackAdapter b) {
+        vm.startPrank(owner);
+        a = new LoopbackAdapter(address(routerA), owner);
+        b = new LoopbackAdapter(address(routerB), owner);
+
+        a.setPeer(b);
+        b.setPeer(a);
+
+        a.setRemote(CHAIN_B, bytes32(uint256(uint160(address(b)))));
+        b.setRemote(CHAIN_A, bytes32(uint256(uint160(address(a)))));
+
+        routerA.setAdapter(address(a), true);
+        routerB.setAdapter(address(b), true);
+        vm.stopPrank();
+    }
+
+    function test_QuorumLifecycle_TwoOfTwo_MultisigAck() public {
+        (LoopbackAdapter adapterA2,) = _newAdapterPair();
+
+        // Rotate routerA to a 2-of-3 keeper set.
+        uint256[3] memory pks = [uint256(0xA11CE), uint256(0xB0B), uint256(0xCA401)];
+        address[] memory keeperSet = new address[](3);
+        for (uint256 i = 0; i < 3; i++) {
+            keeperSet[i] = vm.addr(pks[i]);
+        }
+        vm.prank(owner);
+        routerA.setKeepers(keeperSet, 2);
+
+        // RouterB requires at least 2 deliveries for any inbound message.
+        vm.prank(owner);
+        routerB.setMinQuorum(2);
+
+        address[] memory adapters = new address[](2);
+        adapters[0] = address(adapterA1);
+        adapters[1] = address(adapterA2);
+        uint256[] memory fees = new uint256[](2);
+
+        bytes memory payload = abi.encode("quorum hello");
+        vm.prank(userA);
+        bytes32 messageId = routerA.sendMessage(CHAIN_B, address(receiverB), payload, adapters, 2, fees);
+
+        // Both loopback adapters delivered synchronously: quorum met, executed once.
+        assertEq(routerB.deliveryCountOf(messageId), 2);
+        assertEq(uint8(routerB.statusOf(messageId)), uint8(MessageStatus.Delivered));
+
+        MessageLib.Receipt memory rB = routerB.receiptOf(messageId);
+        assertTrue(rB.success);
+
+        // 2-of-3 multisig acknowledgment, signatures sorted by ascending signer.
+        bytes32 digest = ECDSA.toEthSignedMessageHash(MessageLib.receiptDigest(rB));
+        uint256 pkLow = keeperSet[0] < keeperSet[1] ? pks[0] : pks[1];
+        uint256 pkHigh = keeperSet[0] < keeperSet[1] ? pks[1] : pks[0];
+        bytes[] memory sigs = new bytes[](2);
+        (uint8 v1, bytes32 r1, bytes32 s1) = vm.sign(pkLow, digest);
+        sigs[0] = abi.encodePacked(r1, s1, v1);
+        (uint8 v2, bytes32 r2, bytes32 s2) = vm.sign(pkHigh, digest);
+        sigs[1] = abi.encodePacked(r2, s2, v2);
+
+        routerA.acknowledge(rB, sigs);
+        assertEq(uint8(routerA.statusOf(messageId)), uint8(MessageStatus.Acknowledged));
+    }
+
+    function test_QuorumFailover_RetryViaThirdAdapterFulfillsQuorum() public {
+        (LoopbackAdapter adapterA2,) = _newAdapterPair();
+        (LoopbackAdapter adapterA3,) = _newAdapterPair();
+
+        // Bridge 2 goes down before the send.
+        vm.prank(owner);
+        adapterA2.setDropMessages(true);
+
+        address[] memory adapters = new address[](2);
+        adapters[0] = address(adapterA1);
+        adapters[1] = address(adapterA2);
+        uint256[] memory fees = new uint256[](2);
+
+        bytes memory payload = abi.encode("failover payload");
+        vm.prank(userA);
+        bytes32 messageId = routerA.sendMessage(CHAIN_B, address(receiverB), payload, adapters, 2, fees);
+
+        // Only adapter 1 delivered: quorum stalls at 1 of 2, no execution.
+        assertEq(routerB.deliveryCountOf(messageId), 1);
+        assertEq(uint8(routerB.statusOf(messageId)), uint8(MessageStatus.None));
+
+        // Anyone (the keeper in production) retries the exact message via a healthy third adapter.
+        MessageLib.Message memory m = MessageLib.Message({
+            srcChainId: CHAIN_A,
+            dstChainId: CHAIN_B,
+            sender: userA,
+            receiver: address(receiverB),
+            nonce: 1,
+            quorum: 2,
+            payload: payload
+        });
+        assertEq(MessageLib.id(m), messageId);
+
+        vm.prank(address(0xFEE1600D));
+        routerA.retryMessage(m, address(adapterA3));
+
+        // Quorum fulfilled through the substitute bridge; executed exactly once.
+        assertEq(routerB.deliveryCountOf(messageId), 2);
+        assertEq(uint8(routerB.statusOf(messageId)), uint8(MessageStatus.Delivered));
+
+        MessageLib.Receipt memory rB = routerB.receiptOf(messageId);
+        bytes[] memory sig = _signReceipt(rB);
+        routerA.acknowledge(rB, sig);
+        assertEq(uint8(routerA.statusOf(messageId)), uint8(MessageStatus.Acknowledged));
     }
 }

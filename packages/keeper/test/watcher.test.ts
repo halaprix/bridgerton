@@ -15,6 +15,7 @@ describe('createWatcher', () => {
   const cannedLog = {
     args: {
       messageId: '0xabc1230000000000000000000000000000000000000000000000000000000000' as const,
+      srcChainId: 11155111n,
       success: true,
       returnDataHash: '0xdef4560000000000000000000000000000000000000000000000000000000000' as const,
     },
@@ -47,7 +48,6 @@ describe('createWatcher', () => {
     const watcher = createWatcher({
       client,
       cfg: mockConfig,
-      srcChainId: 11155111,
       pollIntervalMs: 5000,
       onObservation,
     });
@@ -76,7 +76,6 @@ describe('createWatcher', () => {
     const watcher = createWatcher({
       client,
       cfg: mockConfig,
-      srcChainId: 11155111,
       pollIntervalMs: 1000,
       now: nowMock,
       onObservation: (o) => observations.push(o),
@@ -121,7 +120,6 @@ describe('createWatcher', () => {
     const watcher = createWatcher({
       client,
       cfg: mockConfig,
-      srcChainId: 11155111,
       pollIntervalMs: 1000,
       onObservation: () => {},
     });
@@ -169,7 +167,6 @@ describe('createWatcher', () => {
     const watcher = createWatcher({
       client,
       cfg: mockConfig,
-      srcChainId: 11155111,
       pollIntervalMs: 1000,
       onObservation: () => {},
     });
@@ -200,7 +197,6 @@ describe('createWatcher', () => {
     const watcher = createWatcher({
       client,
       cfg: mockConfig,
-      srcChainId: 11155111,
       pollIntervalMs: 1000,
       onObservation: () => {},
     });
@@ -234,7 +230,6 @@ describe('createWatcher', () => {
     const watcher = createWatcher({
       client,
       cfg: mockConfig,
-      srcChainId: 11155111,
       pollIntervalMs: 1000,
       onObservation: (o) => observations.push(o),
     });

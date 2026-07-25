@@ -20,7 +20,7 @@ The Router contract is larger and more complex than if protocol concerns were di
 
 **Decision**
 
-Acknowledgments are created off-chain by the trusted keeper after observing message delivery on the destination chain. The keeper signs an EIP-191 digest over `(messageId, dstChainId, success, returnDataHash)` and calls `acknowledge()` on the source Router, which verifies the ECDSA signature. The destination Router does not initiate a cross-chain message back to the source.
+Acknowledgments are created off-chain by trusted keepers after observing message delivery on the destination chain. Each keeper signs an EIP-191 digest over `(messageId, dstChainId, success, returnDataHash)` and the quorum of signatures is submitted to `acknowledge()` on the source Router, which verifies each ECDSA signature. The destination Router does not initiate a cross-chain message back to the source.
 
 **Why**
 
@@ -28,39 +28,39 @@ A second cross-chain message for every ACK would double the adapter cost and lat
 
 **Trade-off**
 
-ACK liveness and honesty in V1 depend entirely on the keeper. A malicious or offline keeper can prevent ACKs from being recorded, leaving senders' messages in the Sent state indefinitely and causing retries. If the keeper becomes unavailable, there is no automatic fallback in V1 (quorum logic must be added later). The keeper's private key is a critical security asset and must be protected in custody.
+ACK honesty depends on the keeper set: below-threshold collusion cannot forge an ACK, but `ackThreshold` colluding keepers can. ACK liveness depends on `ackThreshold` keepers (plus the aggregator, see decision 10) staying online; if too many go offline, messages sit in the Sent state until the owner rotates the set. Keeper private keys remain critical security assets.
 
 ---
 
-## 3. Adapter passed as an explicit parameter per send, no routing policy engine
+## 3. Adapters passed as explicit parameters per send, no routing policy engine
 
 **Decision**
 
-The caller specifies which adapter contract address to use when sending a message via the `send()` function. There is no built-in adapter selection policy, failover logic, or routing engine in the Router. Callers choose the adapter directly, and retries of the same message can use a different adapter if desired.
+The caller specifies which adapter contract address(es) to use when sending a message — a single adapter for a 1-of-1 send, or an explicit set plus a quorum threshold for redundant sends. There is no built-in adapter *selection* policy or routing engine in the Router; failover exists, but as a permissionless retry primitive driven off-chain (see decision 9), not as on-chain routing logic.
 
 **Why**
 
-Deferring a routing policy avoids over-engineering for an unknown feature set. Policies can be layered on top later — through a routing wrapper contract, an off-chain dispatcher, or governance upgrades — without redesigning the Router. Keeping the Router simple reduces audit scope. An explicit parameter is transparent: the caller is responsible for choosing a trusted, allowed adapter, which is safer than implicit routing based on complex rules.
+Deferring a routing policy avoids over-engineering for an unknown feature set. Policies can be layered on top later — through a routing wrapper contract, an off-chain dispatcher, or governance upgrades — without redesigning the Router. Keeping the Router simple reduces audit scope. An explicit parameter is transparent: the caller is responsible for choosing trusted, allowed adapters, which is safer than implicit routing based on complex rules.
 
 **Trade-off**
 
-Callers must know which adapters are enabled and suitable for their use case. If a primary adapter fails, the sender must manually retry with a different adapter address. There is no built-in load-balancing, failover, or priority ordering across adapters. Onboarding users requires documenting adapter addresses and capabilities per chain.
+Callers must know which adapters are enabled and suitable for their use case. There is no built-in load-balancing or priority ordering across adapters. Onboarding users requires documenting adapter addresses and capabilities per chain.
 
 ---
 
-## 4. Single keeper V1 with a quorum-ready signature interface
+## 4. M-of-N keeper set with single-keeper mode as a 1-of-1 quorum
 
 **Decision**
 
-V1 uses a single EOA keeper. The keeper address is stored in the Router and cannot be changed by adapters or external callers. ACK verification in `acknowledge()` performs ECDSA signature recovery and compares the recovered address to the trusted keeper. The signature format follows EIP-191 personal signing, ensuring compatibility with standard tooling.
+The Router stores an owner-managed keeper set and an `ackThreshold`. ACK verification in `acknowledge()` recovers exactly `ackThreshold` EIP-191 signatures, requires strictly ascending recovered signer addresses (which enforces uniqueness without extra storage), and requires each signer to be a set member. A single-keeper deployment is simply a 1-of-1 set — there is one code path, not two.
 
 **Why**
 
-A single keeper is fast and cost-effective for V1. The signature interface is quorum-ready: multi-sig, threshold, or BLS aggregation require only replacing the signature verification logic in `acknowledge()`, not the entire Router architecture. Keeping a single keeper initially allows the team to prove the model works before committing to operational complexity of a quorum. The keeper address is mutable by the Router owner, enabling swift rotation if the key is compromised.
+One verification path keeps the audit surface minimal; the 0.1 single-sig branch was deleted rather than kept alongside the quorum branch. Ascending-order dedup is O(1) storage and the sorting burden falls on the off-chain aggregator, where it is trivial. The set and threshold are owner-mutable (`setKeepers`), enabling swift rotation if a key is compromised, without redeployment.
 
 **Trade-off**
 
-Security is centralized on a single signer in V1. If the keeper key is lost, the entire source chain becomes unable to receive ACKs until a new keeper is appointed. A compromised keeper can forge false ACKs, causing messages to be marked as delivered and acknowledged when they were not. Upgrade to a quorum requires a code change and re-deployment; there is no automatic path to decentralization without active governance.
+Concatenated ECDSA signatures cost O(M) calldata and recovery gas per acknowledgment — acceptable for small quorums; large quorums should migrate to threshold signatures (BLS/FROST), which slot into the same `acknowledge()` shape. Keeper-set governance is centralized in the Router owner.
 
 ---
 
@@ -68,7 +68,7 @@ Security is centralized on a single signer in V1. If the keeper key is lost, the
 
 **Decision**
 
-The Router maintains a per-sender nonce. The message ID is computed as `keccak256(abi.encode(srcChainId, dstChainId, sender, receiver, nonce, keccak256(payload)))`. Nonce increments after every successful send, ensuring each message has a unique ID.
+The Router maintains a global nonce. The message ID is computed as `keccak256(abi.encode(srcChainId, dstChainId, sender, receiver, nonce, quorum, keccak256(payload)))`. Nonce increments after every successful send, ensuring each message has a unique ID. The delivery quorum threshold is part of the ID, making it tamper-evident in transit.
 
 **Why**
 
@@ -109,3 +109,51 @@ Minimal dependencies reduce the audit surface and the risk of transitive vulnera
 **Trade-off**
 
 The Bridgerton team must track upstream protocol interface changes manually and update adapters accordingly. There is no automatic compatibility with new SDK versions. If a protocol introduces a breaking change (e.g., CCIP's IRouterClient interface changes), the corresponding Bridgerton adapter must be updated and re-audited. The team bears the burden of compatibility maintenance rather than delegating it to SDK maintainers.
+
+---
+
+## 8. M-of-N before execute, not redundant first-wins
+
+**Decision**
+
+A quorum send fans one logical message out through N adapters, and the destination Router executes the receiver only after M distinct allowed adapters have delivered matching bytes. The alternative — execute on the first delivery and treat the rest as redundancy — was rejected. The adapter *set* is deliberately not part of the message: any owner-allowed adapter contributes one vote per messageId, and the threshold M is hashed into the messageId itself.
+
+**Why**
+
+First-wins redundancy improves liveness but not trust: a single compromised bridge still forges arbitrary messages. M-of-N before execute means an attacker must compromise M independent bridge stacks to fabricate one message, and the owner-set `minQuorum` floor lets a destination chain refuse 1-of-1 traffic outright. Hashing M into the id makes threshold tampering self-defeating (the tampered message lands in a different id bucket and starves), while leaving the adapter set out of the message is what allows failover through an adapter that was not in the original send.
+
+**Trade-off**
+
+Latency is governed by the M-th fastest bridge rather than the fastest, and the sender pays N bridge fees for one message. A malicious *allowed* adapter can still vote for a fabricated message; the security claim is that fabrication requires M such adapters, so the owner's adapter curation and `minQuorum` remain load-bearing.
+
+---
+
+## 9. Permissionless retryMessage as the failover primitive
+
+**Decision**
+
+`retryMessage(message, adapter)` dropped its original-sender check. Anyone may re-transmit a message that is registered as `Sent` on the source Router, through any allowed adapter, paying the fee themselves.
+
+**Why**
+
+Retry carries no authority: it can only replay the exact bytes the Router already committed to (anything else hashes to an unknown id and reverts `InvalidStatus`), and the destination counts at most one vote per adapter regardless of how many times the bytes arrive. Since the operation is safe for anyone to call, restricting it only hurt liveness — with it open, the keeper's failover loop needs zero role plumbing, no new trusted party, and no Router state: it just watches for stalled quorums and re-transmits through a healthy adapter.
+
+**Trade-off**
+
+Griefing is bounded but real: a stranger can re-send someone's message through an expensive adapter — at the stranger's own expense, with no effect on protocol state beyond a possible extra vote. Senders who consider even that undesirable can treat it as the cost of the failover property.
+
+---
+
+## 10. Single ack aggregator accepted as a liveness-only SPOF
+
+**Decision**
+
+Multi-keeper acknowledgment runs as N independent processes: followers sign and POST signatures over plain HTTP to one aggregator, which collects the quorum and submits it on-chain. Shared-store coordination (Redis/Postgres) and single-process-multi-key designs were rejected for 0.2.
+
+**Why**
+
+The aggregator holds no safety authority — it cannot forge signatures, and the Router verifies every quorum on-chain — so its failure can only delay acknowledgments, never corrupt them. Followers re-post their signatures on a timeout while the source router still reports `Sent`, so an aggregator restart (which loses its in-memory signature buckets) recovers without operator action. Plain `node:http` + `fetch` keeps the keeper dependency-free; a shared store would add an operational component to every deployment for a beta.
+
+**Trade-off**
+
+Acknowledgment liveness has a single point of failure until the aggregator is made highly available (leader election or a shared signature store). Signatures travel unencrypted HTTP; they are public-by-design attestations, but deployments crossing untrusted networks should still front the aggregator with TLS.

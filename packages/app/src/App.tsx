@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { useAccount, useConnect, useDisconnect } from 'wagmi'
 import { injected } from 'wagmi/connectors'
-import { SendForm } from './components/SendForm'
+import { SendForm, type SentMessageInfo } from './components/SendForm'
 import { MessageStatus } from './components/MessageStatus'
+import { RetryButton } from './components/RetryButton'
 
 function ConnectControls() {
   const { address, isConnected } = useAccount()
@@ -28,11 +29,7 @@ function ConnectControls() {
 }
 
 export default function App() {
-  const [lastSent, setLastSent] = useState<{
-    messageId: `0x${string}`
-    srcChainId: number
-    dstChainId: number
-  } | null>(null)
+  const [lastSent, setLastSent] = useState<SentMessageInfo | null>(null)
 
   return (
     <>
@@ -50,7 +47,13 @@ export default function App() {
           <section>
             <h2>Last message</h2>
             <p>{`${lastSent.messageId.slice(0, 6)}…${lastSent.messageId.slice(-4)}`}</p>
-            <MessageStatus messageId={lastSent.messageId} srcChainId={lastSent.srcChainId} dstChainId={lastSent.dstChainId} />
+            <MessageStatus
+              messageId={lastSent.messageId}
+              srcChainId={lastSent.srcChainId}
+              dstChainId={lastSent.dstChainId}
+              threshold={lastSent.threshold}
+            />
+            <RetryButton sent={lastSent} />
           </section>
         )}
       </main>

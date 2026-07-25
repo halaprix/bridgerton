@@ -67,6 +67,22 @@ export class AckTimeoutTracker {
   }
 
   /**
+   * Re-arms the timeout clock for a message after a retry has been submitted.
+   * Resets `sentAt` and clears the reported flag so the message can expire (and be
+   * returned by findExpired) again if it remains unacknowledged.
+   *
+   * @param messageId Unique deterministic message identifier.
+   * @param sentAt Unix timestamp (ms) of the retry submission.
+   */
+  rearm(messageId: `0x${string}`, sentAt: number): void {
+    const entry = this.records.get(messageId);
+    if (entry && !entry.record.acknowledged) {
+      entry.record.sentAt = sentAt;
+      entry.reported = false;
+    }
+  }
+
+  /**
    * Identifies messages that have exceeded the acknowledgment timeout.
    * Returns records where `acknowledged` is false and `now >= sentAt + timeoutMs`.
    * Each expired record is returned AT MOST ONCE across calls (marked as reported).

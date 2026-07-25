@@ -22,7 +22,7 @@ export interface AckWallet {
         success: boolean;
         returnDataHash: `0x${string}`;
       },
-      `0x${string}`,
+      `0x${string}`[],
     ];
     chain?: unknown;
     account?: unknown;
@@ -30,19 +30,20 @@ export interface AckWallet {
 }
 
 /**
- * Transmits a signed acknowledgment receipt to the source chain router contract.
+ * Transmits an acknowledgment receipt with its keeper signature quorum to the source chain router.
  *
  * @param wallet - Wallet client used to execute contract writes.
  * @param sourceRouter - Address of the router contract on the source chain.
  * @param receipt - Acknowledgment receipt containing message outcome details.
- * @param signature - EIP-191 signature produced by keeper signer.
+ * @param signatures - EIP-191 keeper signatures sorted by ascending signer address; a solo keeper
+ * submits a single-element array.
  * @returns Transaction hash of the submitted acknowledgment transaction.
  */
 export async function sendAck(
   wallet: AckWallet,
   sourceRouter: `0x${string}`,
   receipt: AckReceipt,
-  signature: `0x${string}`,
+  signatures: `0x${string}`[],
 ): Promise<`0x${string}`> {
   return wallet.writeContract({
     address: sourceRouter,
@@ -55,7 +56,7 @@ export async function sendAck(
         success: receipt.success,
         returnDataHash: receipt.returnDataHash,
       },
-      signature,
+      signatures,
     ],
   });
 }

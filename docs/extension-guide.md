@@ -177,8 +177,11 @@ For each new chain:
    Router router = new Router(
        newChainId,           // e.g., 137 for Polygon
        ownerAddress,         // governance address
-       keeperAddress         // off-chain keeper signer
+       keeperAddress         // seed keeper (a 1-of-1 set)
    );
+   // For a multi-keeper quorum and a delivery-quorum floor:
+   router.setKeepers(keeperSet, ackThreshold);
+   router.setMinQuorum(2);
    ```
 
 2. **Deploy adapters** on the new chain for each protocol you want to bridge via (CCIP, LayerZero, Wormhole, etc.):
@@ -210,6 +213,7 @@ In `packages/keeper/config.json`, add a `ChainConfig` entry for the new chain:
       "name": "sepolia",
       "rpc": "https://rpc.sepolia.org",
       "router": "0x...",
+      "adapters": { "ccip": "0x...", "layerzero": "0x..." },
       "finality": {
         "type": "blocks",
         "depth": 5
@@ -220,17 +224,26 @@ In `packages/keeper/config.json`, add a `ChainConfig` entry for the new chain:
       "name": "polygon",
       "rpc": "https://polygon-rpc.com",
       "router": "0x...",
+      "adapters": { "ccip": "0x...", "layerzero": "0x..." },
       "finality": {
         "type": "blocks",
         "depth": 256
       }
     }
   ],
-  "keeperPrivateKey": "0x...",
+  "keeper": {
+    "privateKey": "0x...",
+    "role": "solo",
+    "keeperAddresses": [],
+    "ackThreshold": 1
+  },
+  "retry": { "enabled": true, "timeoutMs": 60000, "maxRetriesPerMessage": 3 },
   "ackTimeoutMs": 600000,
   "pollIntervalMs": 5000
 }
 ```
+
+The per-chain `adapters` map is the candidate pool for automatic delivery retries. Any topology works — the keeper routes acknowledgments by the `srcChainId` carried in `MessageExecuted` events, so there is no chain pairing to configure. (A legacy top-level `keeperPrivateKey` still loads as a solo keeper.)
 
 **Finality Policy Options:**
 
@@ -273,7 +286,7 @@ VITE_ADAPTERS_137={"ccip":"0x...","layerzero":"0x..."}
 
 ## 3. Replacing or Scaling the Keeper
 
-The keeper is an off-chain observation and signing service. The contracts require only one interface: `acknowledge(receipt, signature)`, where the signature is an EIP-191 message over the receipt digest. This design allows scaling from a single keeper to a multi-keeper quorum with zero contract changes.
+The keeper is an off-chain observation and signing service. The contracts require only one interface: `acknowledge(receipt, signatures)`, where each signature is an EIP-191 message over the receipt digest. Since 0.2 the Router verifies an M-of-N quorum natively, and the keeper daemon ships the aggregation machinery — scaling from one keeper to a quorum is configuration, not code.
 
 ### Receipt Digest and Signature Byte Compatibility
 
@@ -286,10 +299,14 @@ function receiptDigest(Receipt memory r) internal pure returns (bytes32) {
 }
 
 // From Router.sol
-bytes32 digest = MessageLib.receiptDigest(r);
-address signer = ECDSA.recover(ECDSA.toEthSignedMessageHash(digest), signature);
-if (signer != keeper) {
-    revert InvalidKeeperSignature();
+bytes32 digest = ECDSA.toEthSignedMessageHash(MessageLib.receiptDigest(r));
+address lastSigner = address(0);
+for (uint256 i = 0; i < signatures.length; i++) {
+    address signer = ECDSA.recover(digest, signatures[i]);
+    if (!isKeeper[signer] || signer <= lastSigner) {
+        revert InvalidMultiSigKeeper();
+    }
+    lastSigner = signer;
 }
 ```
 
@@ -352,7 +369,7 @@ export interface PipelineDeps {
   };
   verify(o: Observation): Promise<AckReceipt | null>;
   sign(r: AckReceipt): Promise<`0x${string}`>;
-  sendAck(r: AckReceipt, sig: `0x${string}`): Promise<`0x${string}`>;
+  sendAck(o: Observation, r: AckReceipt, sig: `0x${string}`): Promise<`0x${string}`>;
   log?: (msg: string) => void;
 }
 ```
@@ -363,63 +380,40 @@ Each pipeline stage is a dependency. To replace a component (e.g., finality poli
 - **Custom signing?** Inject a `sign` function that uses a hardware wallet or multi-sig aggregator.
 - **Custom queue?** The in-memory `ObservationQueue` is swappable for Redis, PostgreSQL, or any persistent store (see queue.ts TSDoc).
 
-### Multi-Keeper Quorum (M-of-N Signatures)
+### Multi-Keeper Quorum (M-of-N Signatures) — implemented in 0.2
 
-To scale from a single keeper to multiple keepers, change **only** the Router's `acknowledge()` function. No other component changes.
+What earlier versions of this guide sketched as a blueprint is now the shipped implementation. The Router's `acknowledge(receipt, signatures)` verifies exactly `ackThreshold` signatures in strictly ascending signer order against the owner-managed keeper set (`setKeepers(address[], uint8)`); single-keeper mode is a 1-of-1 set submitting a one-element array. **No Router redeployment is required** to change the quorum — just call `setKeepers` with the new set and threshold on each chain.
 
-Current single-keeper verification:
+To run a 2-of-3 keeper quorum:
 
-```solidity
-// Router.sol
-function acknowledge(MessageLib.Receipt calldata r, bytes calldata signature) external override {
-    bytes32 id = r.messageId;
-    if (_status[id] != MessageStatus.Sent) revert InvalidStatus();
-    
-    bytes32 digest = MessageLib.receiptDigest(r);
-    address signer = ECDSA.recover(ECDSA.toEthSignedMessageHash(digest), signature);
-    if (signer != keeper) revert InvalidKeeperSignature();
-    
-    _status[id] = MessageStatus.Acknowledged;
-    _receipts[id] = r;
-    emit MessageAcknowledged(id, r.success);
-}
-```
+1. On every Router: `setKeepers([k1, k2, k3], 2)`.
+2. Run one keeper process per key. One is the **aggregator**:
 
-Multi-keeper M-of-N variant (example with 2-of-3 keepers):
+   ```json
+   "keeper": {
+     "privateKey": "0x<k1>",
+     "role": "aggregator",
+     "listenPort": 9500,
+     "keeperAddresses": ["0x<K1>", "0x<K2>", "0x<K3>"],
+     "ackThreshold": 2
+   }
+   ```
 
-```solidity
-address[3] public keepers = [keeper0, keeper1, keeper2];
-uint8 public required = 2;
+   The others are **followers**:
 
-function acknowledgeMultiSig(
-    MessageLib.Receipt calldata r,
-    bytes[] calldata signatures
-) external {
-    if (signatures.length < required) revert InsufficientSignatures();
-    if (_status[r.messageId] != MessageStatus.Sent) revert InvalidStatus();
-    
-    bytes32 digest = MessageLib.receiptDigest(r);
-    address lastSigner = address(0);
-    
-    for (uint i = 0; i < required; i++) {
-        address signer = ECDSA.recover(
-            ECDSA.toEthSignedMessageHash(digest),
-            signatures[i]
-        );
-        
-        if (!isKeeper(signer) || signer <= lastSigner) {
-            revert InvalidMultiSigKeeper();
-        }
-        lastSigner = signer;
-    }
-    
-    _status[r.messageId] = MessageStatus.Acknowledged;
-    _receipts[r.messageId] = r;
-    emit MessageAcknowledged(r.messageId, r.success);
-}
-```
+   ```json
+   "keeper": {
+     "privateKey": "0x<k2>",
+     "role": "follower",
+     "aggregatorUrl": "http://aggregator-host:9500",
+     "keeperAddresses": ["0x<K1>", "0x<K2>", "0x<K3>"],
+     "ackThreshold": 2
+   }
+   ```
 
-Off-chain, keepers sign the same digest independently and one aggregator (or the UI) collects their signatures and submits the quorum proof. **No Router redeployment required** for different quorum thresholds—just update the keeper list and required count via owner calls.
+Every keeper independently observes, verifies, and signs. Followers POST signatures to the aggregator's `/ack-signatures` endpoint (`packages/keeper/src/aggHttp.ts`) and re-post on timeout while the source router still reports `Sent`. The aggregator's `SigCollector` (`packages/keeper/src/sigCollector.ts`) verifies each signature against the keeper set, buckets by receipt digest so disagreeing outcomes never mix, and submits the ascending-sorted quorum on-chain. The aggregator is a liveness-only single point of failure — it cannot forge anything, and follower re-posting recovers its in-memory state after a restart.
+
+Enable `retry.enabled` on the aggregator (or a solo keeper) to also get automatic delivery failover: stalled below-quorum messages are re-transmitted through untried adapters via the permissionless `retryMessage`.
 
 ### ObservationQueue and Persistent Storage
 

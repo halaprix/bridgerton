@@ -90,6 +90,7 @@ contract BaseAdapterTest is Test {
             sender: address(0x1),
             receiver: address(receiver),
             nonce: 1,
+            quorum: 1,
             payload: abi.encode("deliver test")
         });
 

@@ -4,24 +4,25 @@ A lightweight, modular cross-chain messaging framework.
 
 ## Why Bridgerton
 
-Bridgerton follows KISS principles: the Router owns the protocol, adapters are thin byte pipes, the keeper signs acknowledgments, and minimal dependencies keep contracts small and auditable (Solady only on-chain). Every component has a single responsibility, audit scope is bounded, and the system is designed for composability over complexity.
+Bridgerton follows KISS principles: the Router owns the protocol, adapters are thin byte pipes, keepers sign acknowledgments, and minimal dependencies keep contracts small and auditable (Solady only on-chain). Every component has a single responsibility, audit scope is bounded, and the system is designed for composability over complexity.
 
-**Status:** 0.1.0 — beta. Interfaces may change; do not use in production yet.
+**Status:** 0.2.0 — beta. Interfaces may change; do not use in production yet.
 
 ## Architecture at a Glance
 
-- **Routers** — One per chain. Generate deterministic message IDs, enforce idempotency, store receipts, execute receivers, process keeper ACKs.
+- **Routers** — One per chain. Generate deterministic message IDs, count delivery quorum votes, enforce idempotency, store receipts, execute receivers, verify M-of-N keeper ACKs.
 - **Adapters** — Pluggable transport layer. Move bytes across specific bridges (CCIP, LayerZero, Wormhole, future). Zero business logic; just glue and chain ID mapping.
-- **Keeper** — Off-chain service. Observe `MessageExecuted` events, apply finality, sign receipts, relay ACKs back to source.
+- **Keepers** — Off-chain services. Observe `MessageExecuted` events on any number of chains, apply finality, co-sign receipts (aggregator collects an M-of-N signature quorum), relay ACKs back to source, and auto-retry stalled deliveries through alternate bridges.
 - **Receivers** — User contracts. Implement `IBridgertonReceiver` to handle incoming messages idempotently.
-- **Message Flow** — Sender calls Router.send(adapter, receiver, payload) → adapter relays → destination Router executes → keeper signs → source acknowledges.
-- **Retry Semantics** — Retries use the same message ID; destination rejects re-execution (idempotent); keeper re-emits ACK. Callers can retry via a different adapter.
+- **Message Flow** — Sender calls Router.sendMessage with one adapter (1-of-1) or a set of adapters and a threshold M → each adapter relays the same bytes → destination Router executes the receiver once M distinct adapters have delivered → keepers sign → source acknowledges.
+- **Bridge Quorum** — One logical message can fan out through up to 8 bridges; the destination executes only after M distinct allowed adapters delivered matching bytes. No single compromised bridge can forge a message (with `minQuorum ≥ 2`, none can execute anything alone).
+- **Retry / Failover Semantics** — Retries re-transmit the same message ID and are permissionless: only the exact registered bytes can be replayed and the destination counts each adapter's vote once, so anyone (the keeper does it automatically) can route around a dead bridge to complete the quorum.
 
 <!-- DIAGRAM: system-overview -->
 ```mermaid
 flowchart LR
     subgraph SRC["Source chain"]
-        Sender["Sender contract / EOA"] -->|"sendMessage()"| RouterA["Router (source)"]
+        Sender["Sender contract / EOA"] -->|"sendMessage(..., adapters[], M, fees[])"| RouterA["Router (source)"]
         RouterA --> CCIPa["CCIPAdapter"]
         RouterA --> LZa["LayerZeroAdapter"]
         RouterA --> WHa["WormholeAdapter"]
@@ -32,14 +33,15 @@ flowchart LR
     WHa -.->|Wormhole lane| WHb["WormholeAdapter"]
 
     subgraph DST["Destination chain"]
-        CCIPb -->|"deliver()"| RouterB["Router (destination)"]
-        LZb -->|"deliver()"| RouterB
-        WHb -->|"deliver()"| RouterB
-        RouterB -->|"onBridgertonMessage()"| Receiver["IBridgertonReceiver"]
+        CCIPb -->|"deliver() = 1 vote"| RouterB["Router (destination)"]
+        LZb -->|"deliver() = 1 vote"| RouterB
+        WHb -->|"deliver() = 1 vote"| RouterB
+        RouterB -->|"executes once at M votes"| Receiver["IBridgertonReceiver"]
     end
 
-    Keeper["Keeper (off-chain)"] -. "observe MessageExecuted" .-> RouterB
-    Keeper -. "acknowledge(receipt, sig)" .-> RouterA
+    Keepers["Keepers (off-chain, M-of-N)"] -. "observe MessageExecuted" .-> RouterB
+    Keepers -. "acknowledge(receipt, sigs[])" .-> RouterA
+    Keepers -. "retryMessage() on stall" .-> RouterA
 ```
 
 ## Monorepo Layout
@@ -80,7 +82,10 @@ pnpm --filter @bridgerton/app build
 bash scripts/e2e-local.sh
 ```
 
-Starts two local Anvil chains (31337, 31338), deploys Router and adapters to both, runs the relay bridge, boots the real keeper, and asserts message delivery → execution → acknowledgment.
+Starts three local Anvil chains (31337, 31338, 31339), deploys a Router and three adapters to each, runs three simulated bridges and three keepers (one aggregator + two followers, 2-of-3 ack quorum), then proves two scenarios end to end:
+
+- **Scenario A** — a 2-of-2 quorum send across the hub (31337 → 31339) delivers with two bridge votes and is acknowledged with a 2-of-3 keeper multisig.
+- **Scenario B** — one bridge is killed mid-flight; delivery stalls at 1/2 votes until the keeper auto-retries through the third bridge, quorum completes, and the source is acknowledged.
 
 ### Fork Tests
 
@@ -94,11 +99,12 @@ forge test --match-path 'test/fork/*' -vv
 
 ## Message Lifecycle
 
-1. **Sent** — Sender calls Router.send(adapter, receiver, payload). Router generates deterministic messageId, stores receipt, emits MessageSent, calls adapter.send().
-2. **Delivered** — Adapter relays to destination Router.receive(). Router checks idempotency, executes receiver under try/catch, stores result (success + returnDataHash), emits MessageExecuted.
-3. **Acknowledged** — Keeper observes MessageExecuted, applies finality policy, signs receipt, calls source Router.acknowledge(sig). Router verifies signature, transitions Sent → Acknowledged.
+1. **Sent** — Sender calls Router.sendMessage with one adapter (implicit 1-of-1 quorum) or `(adapters[], threshold, fees[])`. Router generates a deterministic messageId (the quorum threshold is hashed into it), emits MessageSent per adapter plus one MessageDispatched carrying the full encoded message, and forwards each adapter its fee.
+2. **Delivering** — Each allowed adapter that relays the message to the destination Router contributes exactly one vote (`MessageDeliveryProgress`). Below the threshold nothing executes.
+3. **Delivered** — At M votes the Router executes the receiver once under try/catch, stores the result (success + returnDataHash), and emits MessageExecuted. Votes arriving after execution are accepted silently.
+4. **Acknowledged** — Keepers observe MessageExecuted, apply finality policy, and co-sign the receipt; the aggregator submits `acknowledge(receipt, signatures)` with exactly `ackThreshold` signatures (ascending signer order). Router verifies each signer is a keeper and transitions Sent → Acknowledged.
 
-**Idempotency:** Same message ID retried via any adapter is rejected on destination (idempotent). Sender can retry with a different adapter. Destination is always idempotent.
+**Idempotency:** The same adapter delivering the same message ID twice is rejected; distinct adapters each vote once; execution happens exactly once. `retryMessage` is permissionless but can only replay bytes already registered as Sent — the keeper uses it to route around dead bridges, and the retry timer/quorum tracker ensure it stops once delivery or acknowledgment lands.
 
 ## Documentation
 
@@ -109,19 +115,21 @@ forge test --match-path 'test/fork/*' -vv
 | [Security](./docs/security.md) | Idempotency guarantees, replay protection, reorg handling, signature verification. |
 | [Extension Guide](./docs/extension-guide.md) | Add a new message adapter, onboard a new chain, scale the keeper, implement IBridgertonReceiver. |
 
-## Scope: V1 vs. Future
+## Scope: 0.2 vs. Future
 
-| Feature | V1 | Future | Notes |
+| Feature | 0.2 | Future | Notes |
 |---------|-------|--------|-------|
 | **Messaging** | ✓ | — | Core send/receive/ack. |
-| **Adapters** | 3 (CCIP, LZ, Wormhole) | N | Each adapter ~50–100 lines; no Router changes. |
-| **Keeper** | Single trusted signer | Multi-sig quorum | Signature verification in Router can be upgraded; state machine unchanged. |
+| **Adapters** | 3 (CCIP, LZ, Wormhole) | N | Each adapter ~50–100 lines; no Router changes — even the 0.2 quorum upgrade left them untouched. |
+| **Bridge Quorum (M-of-N delivery)** | ✓ | — | One message via up to 8 bridges; destination executes at M distinct deliveries; owner-set `minQuorum` floor. |
+| **Keeper** | M-of-N signature quorum | Threshold signatures (BLS/FROST) | Solo mode is a 1-of-1 set; aggregator/follower processes collect the quorum over HTTP. |
+| **Delivery Failover** | Keeper auto-retry | Routing policies | Permissionless `retryMessage` + keeper timeout tracking re-route stalled messages through untried bridges. |
+| **N-Chain Topologies** | ✓ | — | Hub-spoke or mesh; keepers route by the `srcChainId` carried in events. |
 | **Receiver Interface** | IBridgertonReceiver | — | Stable across versions. |
-| **Demo App** | ✓ | Enhanced UX | Status tracking works as-is. |
-| **Multi-Keeper Quorum** | — | ✓ | Add threshold signature verification without Router redesign. |
+| **Demo App** | Quorum UX | Enhanced UX | Multi-bridge select, delivery progress (x/n), manual retry. |
 | **Token Transfers** | — | ✓ | Separate token adapter layer; messaging core unchanged. |
-| **Routing Policies** | — | ✓ | Wrapper contracts can implement failover, load-balancing, priority. |
-| **Threshold Signatures** | — | ✓ | Router signature verification hook; no state machine changes. |
+| **Routing Policies** | — | ✓ | Wrapper contracts can implement load-balancing, priority; failover exists via keeper retry. |
+| **Aggregator HA** | — | ✓ | The single ack aggregator is a liveness (never safety) single point of failure; followers re-post signatures on timeout. |
 
 See [Design Decisions](./docs/design-decisions.md) for rationale on future directions.
 

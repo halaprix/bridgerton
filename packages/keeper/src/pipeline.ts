@@ -21,8 +21,8 @@ export interface PipelineDeps {
   verify(o: Observation): Promise<AckReceipt | null>;
   /** Signs an acknowledgment receipt using the keeper private key. */
   sign(r: AckReceipt): Promise<`0x${string}`>;
-  /** Transmits a signed acknowledgment receipt to the source router. */
-  sendAck(r: AckReceipt, sig: `0x${string}`): Promise<`0x${string}`>;
+  /** Transmits a signed acknowledgment receipt toward the source router identified by the observation. */
+  sendAck(o: Observation, r: AckReceipt, sig: `0x${string}`): Promise<`0x${string}`>;
   /** Optional logger for operational diagnostic messages. */
   log?: (msg: string) => void;
 }
@@ -79,7 +79,7 @@ export async function tick(deps: PipelineDeps): Promise<{ acked: number; dropped
 
     try {
       const signature = await deps.sign(receipt);
-      await deps.sendAck(receipt, signature);
+      await deps.sendAck(o, receipt, signature);
       acked++;
     } catch (err) {
       deps.queue.requeue(o);

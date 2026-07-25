@@ -1,4 +1,5 @@
 import { routerAbi } from './abi.js';
+import { createEventPoller, type EventPollerHandle } from './eventPoller.js';
 import type { ChainConfig, Observation } from './types.js';
 
 /**
@@ -19,7 +20,7 @@ export interface WatcherClient {
     fromBlock: bigint;
     toBlock: bigint;
   }): Promise<Array<{
-    args: { messageId: `0x${string}`; success: boolean; returnDataHash: `0x${string}` };
+    args: { messageId: `0x${string}`; srcChainId: bigint; success: boolean; returnDataHash: `0x${string}` };
     transactionHash: `0x${string}`;
     blockNumber: bigint;
   }>>;
@@ -33,8 +34,6 @@ export interface WatcherOptions {
   client: WatcherClient;
   /** Destination chain configuration being watched. */
   cfg: ChainConfig;
-  /** Paired source chain ID. */
-  srcChainId: number;
   /** Interval in milliseconds between observation polls. */
   pollIntervalMs: number;
   /** Injectable clock function, defaulting to Date.now. */
@@ -66,35 +65,19 @@ if (!messageExecutedEvent) {
 /**
  * Creates a watcher that periodically polls a destination chain for `MessageExecuted` events.
  *
+ * The source chain of each execution is read from the event's `srcChainId` argument,
+ * so the watcher needs no knowledge of the overall chain topology.
+ *
  * @param opts - Watcher configuration options.
  * @returns Watcher handle with `start`, `stop`, and `lastScannedBlock` methods.
  */
 export function createWatcher(opts: WatcherOptions): WatcherHandle {
-  let intervalId: ReturnType<typeof setInterval> | null = null;
-  let lastScanned: bigint | null = null;
-  let isScanning = false;
-
   const now = opts.now ?? Date.now;
 
-  async function tick(): Promise<void> {
-    if (isScanning) return;
-    isScanning = true;
-
-    try {
-      const latest = await opts.client.getBlockNumber();
-
-      if (lastScanned === null) {
-        lastScanned = latest;
-        return;
-      }
-
-      if (latest <= lastScanned) {
-        return;
-      }
-
-      const fromBlock = lastScanned + 1n;
-      const toBlock = latest;
-
+  const poller: EventPollerHandle = createEventPoller({
+    getBlockNumber: () => opts.client.getBlockNumber(),
+    pollIntervalMs: opts.pollIntervalMs,
+    async scan(fromBlock, toBlock) {
       const logs = await opts.client.getLogs({
         address: opts.cfg.router,
         event: messageExecutedEvent!,
@@ -102,11 +85,9 @@ export function createWatcher(opts: WatcherOptions): WatcherHandle {
         toBlock,
       });
 
-      lastScanned = toBlock;
-
       for (const log of logs) {
         const observation: Observation = {
-          srcChainId: opts.srcChainId,
+          srcChainId: Number(log.args.srcChainId),
           dstChainId: opts.cfg.chainId,
           messageId: log.args.messageId,
           success: log.args.success,
@@ -117,42 +98,8 @@ export function createWatcher(opts: WatcherOptions): WatcherHandle {
         };
         opts.onObservation(observation);
       }
-    } catch (err) {
-      console.error(err);
-    } finally {
-      isScanning = false;
-    }
-  }
+    },
+  });
 
-  function start(): void {
-    if (intervalId !== null) return;
-
-    opts.client
-      .getBlockNumber()
-      .then((bn) => {
-        if (lastScanned === null) {
-          lastScanned = bn;
-        }
-      })
-      .catch((err) => console.error(err));
-
-    intervalId = setInterval(tick, opts.pollIntervalMs);
-  }
-
-  function stop(): void {
-    if (intervalId !== null) {
-      clearInterval(intervalId);
-      intervalId = null;
-    }
-  }
-
-  function lastScannedBlock(): bigint {
-    return lastScanned ?? 0n;
-  }
-
-  return {
-    start,
-    stop,
-    lastScannedBlock,
-  };
+  return poller;
 }
