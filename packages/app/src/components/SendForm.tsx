@@ -2,77 +2,94 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   useAccount,
   useSwitchChain,
-  useReadContract,
+  useReadContracts,
   useWriteContract,
   useWaitForTransactionReceipt,
 } from 'wagmi';
 import { isAddress, stringToHex, formatEther, parseEventLogs } from 'viem';
-import { CHAINS } from '../chains';
+import { CHAINS, adaptersFor } from '../chains';
 import { routerAbi, adapterAbi } from '../routerAbi';
+import { clampThreshold, sumFees } from '../quorum';
+
+/** Everything the status view and retry flow need to know about a sent message. */
+export interface SentMessageInfo {
+  messageId: `0x${string}`;
+  srcChainId: number;
+  dstChainId: number;
+  threshold: number;
+  adapters: `0x${string}`[];
+  message: {
+    srcChainId: bigint;
+    dstChainId: bigint;
+    sender: `0x${string}`;
+    receiver: `0x${string}`;
+    nonce: bigint;
+    quorum: number;
+    payload: `0x${string}`;
+  };
+}
 
 export interface SendFormProps {
-  onSent(info: { messageId: `0x${string}`; srcChainId: number; dstChainId: number }): void;
+  onSent(info: SentMessageInfo): void;
 }
 
 export function SendForm({ onSent }: SendFormProps) {
-  const { chain } = useAccount();
+  const { address, chain } = useAccount();
   const { switchChain } = useSwitchChain();
 
   const [sourceChainId, setSourceChainId] = useState<number>(CHAINS[0].chainId);
+  const [dstChainId, setDstChainId] = useState<number>(
+    CHAINS.find((c) => c.chainId !== CHAINS[0].chainId)?.chainId ?? CHAINS[0].chainId
+  );
   const [receiver, setReceiver] = useState<string>('');
   const [message, setMessage] = useState<string>('');
-  const [selectedAdapter, setSelectedAdapter] = useState<string>('');
+  const [selectedAdapters, setSelectedAdapters] = useState<`0x${string}`[]>([]);
+  const [thresholdInput, setThresholdInput] = useState<number>(1);
 
-  const dstChain = useMemo(
-    () => CHAINS.find((c) => c.chainId !== sourceChainId) ?? CHAINS[1],
-    [sourceChainId]
-  );
-  const dstChainId = dstChain.chainId;
+  const destinationOptions = CHAINS.filter((c) => c.chainId !== sourceChainId);
 
   const sourceChainObj = useMemo(
     () => CHAINS.find((c) => c.chainId === sourceChainId) ?? CHAINS[0],
     [sourceChainId]
   );
 
-  const adaptersMap: Record<string, string> = useMemo(() => {
-    const raw = import.meta.env[`VITE_ADAPTERS_${sourceChainId}`];
-    if (!raw) return {};
-    try {
-      const parsed = JSON.parse(raw);
-      if (typeof parsed === 'object' && parsed !== null) {
-        return parsed as Record<string, string>;
-      }
-    } catch {
-      return {};
+  const adaptersMap = useMemo(() => adaptersFor(sourceChainId), [sourceChainId]);
+  const adapterEntries = Object.entries(adaptersMap) as Array<[string, `0x${string}`]>;
+
+  // Keep the destination valid and the adapter selection scoped to the source chain.
+  useEffect(() => {
+    if (dstChainId === sourceChainId) {
+      setDstChainId(destinationOptions[0]?.chainId ?? sourceChainId);
     }
-    return {};
+    setSelectedAdapters((current) => {
+      const valid = current.filter((a) => Object.values(adaptersMap).includes(a));
+      if (valid.length > 0) return valid;
+      const first = adapterEntries[0]?.[1];
+      return first ? [first] : [];
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sourceChainId]);
 
-  const adapterEntries = Object.entries(adaptersMap);
-
-  useEffect(() => {
-    if (adapterEntries.length > 0) {
-      if (!selectedAdapter || !Object.values(adaptersMap).includes(selectedAdapter)) {
-        setSelectedAdapter(adapterEntries[0][1]);
-      }
-    } else {
-      setSelectedAdapter('');
-    }
-  }, [adaptersMap, adapterEntries, selectedAdapter]);
+  const threshold = clampThreshold(thresholdInput, selectedAdapters.length);
 
   const isValidReceiver = isAddress(receiver);
-  const isValidAdapter = isAddress(selectedAdapter);
   const isWrongNetwork = Boolean(chain && chain.id !== sourceChainId);
 
-  const { data: feeData, isLoading: isFeeLoading } = useReadContract({
-    address: isValidAdapter ? (selectedAdapter as `0x${string}`) : undefined,
-    abi: adapterAbi,
-    functionName: 'estimateFee',
-    args: isValidAdapter ? [BigInt(dstChainId), '0x'] : undefined,
-    query: {
-      enabled: Boolean(isValidAdapter),
-    },
+  const feeReads = useReadContracts({
+    contracts: selectedAdapters.map((adapter) => ({
+      address: adapter,
+      abi: adapterAbi,
+      functionName: 'estimateFee' as const,
+      args: [BigInt(dstChainId), '0x'] as const,
+      chainId: sourceChainId,
+    })),
+    query: { enabled: selectedAdapters.length > 0 },
   });
+
+  const fees: bigint[] | undefined = feeReads.data?.every((r) => r.status === 'success')
+    ? feeReads.data.map((r) => r.result as bigint)
+    : undefined;
+  const totalFee = fees ? sumFees(fees) : undefined;
 
   const { writeContract, data: txHash, isPending: isWritePending, error: writeError } = useWriteContract();
 
@@ -81,9 +98,19 @@ export function SendForm({ onSent }: SendFormProps) {
   });
 
   const processedHashRef = useRef<string | null>(null);
+  const sentContextRef = useRef<{
+    receiver: `0x${string}`;
+    payload: `0x${string}`;
+    adapters: `0x${string}`[];
+    threshold: number;
+    srcChainId: number;
+    dstChainId: number;
+    sender: `0x${string}`;
+  } | null>(null);
 
   useEffect(() => {
-    if (receipt && receipt.transactionHash !== processedHashRef.current) {
+    const context = sentContextRef.current;
+    if (receipt && context && receipt.transactionHash !== processedHashRef.current) {
       processedHashRef.current = receipt.transactionHash;
       try {
         const logs = parseEventLogs({
@@ -92,32 +119,67 @@ export function SendForm({ onSent }: SendFormProps) {
           eventName: 'MessageSent',
         });
         if (logs.length > 0) {
-          const messageId = logs[0].args.messageId;
-          onSent({ messageId, srcChainId: sourceChainId, dstChainId });
+          const { messageId, nonce } = logs[0].args;
+          onSent({
+            messageId,
+            srcChainId: context.srcChainId,
+            dstChainId: context.dstChainId,
+            threshold: context.threshold,
+            adapters: context.adapters,
+            message: {
+              srcChainId: BigInt(context.srcChainId),
+              dstChainId: BigInt(context.dstChainId),
+              sender: context.sender,
+              receiver: context.receiver,
+              nonce,
+              quorum: context.threshold,
+              payload: context.payload,
+            },
+          });
         }
       } catch (err) {
         console.error('Error parsing MessageSent event:', err);
       }
     }
-  }, [receipt, sourceChainId, dstChainId, onSent]);
+  }, [receipt, onSent]);
 
   const isPending = isWritePending || isWaitLoading;
-  const isSubmitDisabled = !isValidReceiver || !isValidAdapter || isPending || isWrongNetwork;
+  const isSubmitDisabled =
+    !isValidReceiver ||
+    selectedAdapters.length === 0 ||
+    fees === undefined ||
+    !address ||
+    isPending ||
+    isWrongNetwork;
   const txError = writeError || waitError;
+
+  const toggleAdapter = (adapter: `0x${string}`) => {
+    setSelectedAdapters((current) =>
+      current.includes(adapter) ? current.filter((a) => a !== adapter) : [...current, adapter]
+    );
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (isSubmitDisabled) return;
+    if (isSubmitDisabled || !fees || !address) return;
 
     const payload = stringToHex(message);
-    const fee = feeData ?? 0n;
+    sentContextRef.current = {
+      receiver: receiver as `0x${string}`,
+      payload,
+      adapters: selectedAdapters,
+      threshold,
+      srcChainId: sourceChainId,
+      dstChainId,
+      sender: address,
+    };
 
     writeContract({
       address: sourceChainObj.router,
       abi: routerAbi,
       functionName: 'sendMessage',
-      args: [BigInt(dstChainId), receiver as `0x${string}`, payload, selectedAdapter as `0x${string}`],
-      value: fee,
+      args: [BigInt(dstChainId), receiver as `0x${string}`, payload, selectedAdapters, threshold, fees],
+      value: sumFees(fees),
       chainId: sourceChainId,
     });
   };
@@ -153,8 +215,13 @@ export function SendForm({ onSent }: SendFormProps) {
 
       <div className="form-group">
         <label htmlFor="dstChainSelect">Destination Chain</label>
-        <select id="dstChainSelect" disabled value={dstChainId}>
-          {CHAINS.map((c) => (
+        <select
+          id="dstChainSelect"
+          value={dstChainId}
+          onChange={(e) => setDstChainId(Number(e.target.value))}
+          disabled={isPending || destinationOptions.length === 0}
+        >
+          {destinationOptions.map((c) => (
             <option key={c.chainId} value={c.chainId}>
               {c.name}
             </option>
@@ -189,28 +256,52 @@ export function SendForm({ onSent }: SendFormProps) {
       </div>
 
       <div className="form-group">
-        <label htmlFor="adapterSelect">Adapter</label>
+        <label>Bridges</label>
         {adapterEntries.length > 0 ? (
-          <select
-            id="adapterSelect"
-            value={selectedAdapter}
-            onChange={(e) => setSelectedAdapter(e.target.value)}
-            disabled={isPending}
-          >
-            {adapterEntries.map(([name, address]) => (
-              <option key={address} value={address}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
+            {adapterEntries.map(([name, adapter]) => (
+              <label key={adapter} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <input
+                  type="checkbox"
+                  checked={selectedAdapters.includes(adapter)}
+                  onChange={() => toggleAdapter(adapter)}
+                  disabled={isPending}
+                />
                 {name}
-              </option>
+              </label>
             ))}
-          </select>
+          </div>
         ) : (
           <p className="hint-text">No adapters configured for this chain</p>
         )}
       </div>
 
       <div className="form-group">
+        <label htmlFor="thresholdInput">Delivery quorum (of {selectedAdapters.length} selected)</label>
+        <input
+          id="thresholdInput"
+          type="number"
+          min={1}
+          max={Math.max(selectedAdapters.length, 1)}
+          value={threshold || 1}
+          onChange={(e) => setThresholdInput(Number(e.target.value))}
+          disabled={isPending || selectedAdapters.length === 0}
+        />
+        {selectedAdapters.length > 0 && (
+          <span className="hint-text">
+            Executes after {threshold} of {selectedAdapters.length} bridges deliver
+          </span>
+        )}
+      </div>
+
+      <div className="form-group">
         <p className="fee-display">
-          estimated fee: {feeData !== undefined ? `${formatEther(feeData)} ETH` : isFeeLoading ? 'Loading...' : '0 ETH'}
+          estimated fee:{' '}
+          {totalFee !== undefined
+            ? `${formatEther(totalFee)} ETH`
+            : feeReads.isLoading
+              ? 'Loading...'
+              : '0 ETH'}
         </p>
       </div>
 
