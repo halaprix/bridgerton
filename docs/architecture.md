@@ -33,39 +33,40 @@ flowchart LR
     WHa -.->|Wormhole lane| WHb["WormholeAdapter"]
 
     subgraph DST["Destination chain"]
-        CCIPb -->|"deliver()"| RouterB["Router (destination)"]
-        LZb -->|"deliver()"| RouterB
-        WHb -->|"deliver()"| RouterB
-        RouterB -->|"onBridgertonMessage()"| Receiver["IBridgertonReceiver"]
+        CCIPb -->|"deliver() = 1 vote"| RouterB["Router (destination)"]
+        LZb -->|"deliver() = 1 vote"| RouterB
+        WHb -->|"deliver() = 1 vote"| RouterB
+        RouterB -->|"executes once at quorum"| Receiver["IBridgertonReceiver"]
     end
 
-    Keeper["Keeper (off-chain)"] -. "observe MessageExecuted" .-> RouterB
-    Keeper -. "acknowledge(receipt, sig)" .-> RouterA
+    Keepers["Keepers (off-chain, M-of-N)"] -. "observe MessageExecuted" .-> RouterB
+    Keepers -. "acknowledge(receipt, sigs[])" .-> RouterA
+    Keepers -. "retryMessage() on stall" .-> RouterA
 ```
 
 The Bridgerton system comprises four distinct layers:
 
 1. **User Contracts** – Applications that call `Router.sendMessage()` to initiate messages and implement `IBridgertonReceiver` to handle incoming messages.
 
-2. **Router (On-Chain)** – One instance per chain. Owns all protocol logic: message ID generation, idempotency, receipt management, and receiver execution.
+2. **Router (On-Chain)** – One instance per chain. Owns all protocol logic: message ID generation, delivery-quorum vote counting, idempotency, receipt management, receiver execution, and M-of-N keeper signature verification.
 
 3. **Adapters (On-Chain)** – Bridge-specific relay contracts that transport the Router's byte payloads to peer routers. Extensions of `BaseAdapter`.
 
-4. **Keeper (Off-Chain)** – Observes `MessageExecuted` events on destination chains, validates execution under per-chain finality guarantees, cryptographically signs acknowledgements, and relays ACKs back to the source Router.
+4. **Keepers (Off-Chain)** – Observe `MessageExecuted` events on destination chains, validate execution under per-chain finality guarantees, cryptographically co-sign acknowledgements (one aggregator collects the M-of-N quorum from follower keepers), relay ACKs back to the source Router, and automatically retry stalled deliveries through alternate adapters.
 
 ## 3. Router
 
 The Router is the sole authority over the Bridgerton protocol on each chain. It owns:
 
-- **Message ID generation:** Deterministic, non-sequential. `messageId = keccak256(abi.encode(srcChainId, dstChainId, sender, receiver, nonce, payloadHash))`. This allows retries on different adapters without reordering.
+- **Message ID generation:** Deterministic, non-sequential. `messageId = keccak256(abi.encode(srcChainId, dstChainId, sender, receiver, nonce, quorum, payloadHash))`. The delivery quorum threshold is hashed into the id, so a relaying adapter that tampers with the threshold (or any other field) produces a different id that never accumulates honest votes. Retries on different adapters reuse the same id.
 
-- **Outgoing message routing:** When a user calls `sendMessage()`, the Router generates a messageId, stores a receipt, emits `MessageSent`, and calls the selected adapter's `sendMessage()` method. The adapter never validates or changes the payload—it only moves bytes.
+- **Outgoing message routing:** When a user calls `sendMessage()`, the Router generates a messageId, marks it `Sent`, emits `MessageSent` (once per adapter) plus `MessageDispatched` (once, carrying the full encoded message for off-chain reconstruction), and calls each selected adapter's `sendMessage()` method with its explicit fee (`sum(fees) == msg.value`). The adapter never validates or changes the payload—it only moves bytes. The single-adapter overload is an implicit 1-of-1 quorum.
 
-- **Incoming message execution and idempotency:** When the adapter relays a message to the destination Router's `deliver()` function, the Router checks if the messageId has been executed before. If yes, the call reverts (idempotent). If no, the Router executes the receiver contract under try/catch, stores the result (success flag and return data hash), emits `MessageReceived` and `MessageExecuted`, and queues an acknowledgement.
+- **Incoming vote counting and idempotency:** When an allowed adapter relays a message to the destination Router's `deliver()` function, the Router records one vote for that (messageId, adapter) pair — a repeated delivery from the same adapter reverts `AlreadyDelivered` — and emits `MessageDeliveryProgress`. Below the message's quorum threshold nothing else happens. At exactly the threshold, the Router executes the receiver contract under try/catch, stores the result (success flag and return data hash), and emits `MessageReceived` and `MessageExecuted`. Votes arriving after execution are counted silently (never reverted, so redundant bridge lanes are not poisoned). The owner-set `minQuorum` floor rejects inbound messages whose threshold is below the chain's policy.
 
-- **Acknowledgement processing:** The Router accepts signed ACKs from the keeper and transitions message state from `Delivered` to `Acknowledged`. A receipt tracks all states: `None → Sent (source) / Delivered (destination) → Acknowledged (source)`.
+- **Acknowledgement processing:** The Router accepts `acknowledge(receipt, signatures)` with exactly `ackThreshold` keeper signatures ordered by strictly ascending signer address (which enforces uniqueness), each of which must recover to a member of the owner-managed keeper set. Valid quorums transition message state `Sent → Acknowledged`.
 
-- **Retry semantics:** If a sender's ACK timeout expires without an acknowledgement, it may call `retryMessage(message, adapter)` — re-submitting the original message struct, whose id is unchanged — through the same or a different allowed adapter. If the first attempt never landed, the retry delivers normally; if it did land, the destination Router rejects the duplicate (`AlreadyDelivered`) and the already-stored receipt remains the basis for the keeper's ACK.
+- **Retry semantics:** `retryMessage(message, adapter)` is permissionless: it only re-transmits a message struct whose id is already registered as `Sent` on this Router, at the caller's expense. If the original attempt never landed, the retry delivers a fresh vote; if it did land, the destination rejects the duplicate vote from a same adapter and counts a new adapter's vote toward the quorum. This is the primitive the keeper uses for automatic failover.
 
 **Why the Router owns all logic:** Centralizing the protocol logic in the Router ensures that every chain agrees on the same message ID scheme, execution rules, and state machine. This eliminates adapter-specific bugs and makes the system predictable.
 
@@ -93,19 +94,19 @@ New adapters are 50–100 lines: glue code that calls a minimal hand-vendored en
 
 Every message progresses through a finite set of states:
 
-- **None:** Message does not exist yet.
-- **Sent:** Message initiated on the source chain. Router has emitted `MessageSent`. Awaiting transport and delivery.
-- **Delivered:** Message received on the destination chain. Router has emitted `MessageReceived`. Receiver execution completed (success or revert), and result stored.
-- **Acknowledged:** Source Router has received and verified a keeper-signed ACK. Message is final.
+- **None:** Message does not exist yet. On the destination chain a message also remains `None` while delivery votes accumulate below its quorum threshold — progress is visible via `deliveryCountOf(messageId)` and `MessageDeliveryProgress` events, not a status change.
+- **Sent:** Message initiated on the source chain. Router has emitted `MessageSent` per adapter and `MessageDispatched` once. Awaiting transport and delivery quorum.
+- **Delivered:** Delivery quorum reached on the destination chain. Router has emitted `MessageReceived`, executed the receiver exactly once (success or revert), and stored the result.
+- **Acknowledged:** Source Router has received and verified an M-of-N keeper-signed ACK. Message is final.
 
 State transitions:
 ```
 None → Sent (source Router.sendMessage)
-     → Delivered (destination Router.deliver)
-     → Acknowledged (source Router.acknowledge)
+     → Delivered (destination Router.deliver — the vote that reaches the quorum threshold)
+     → Acknowledged (source Router.acknowledge with ackThreshold keeper signatures)
 ```
 
-On the destination chain, once `Delivered`, a message is immutable—retries re-execute the same logic and produce the same receipt, enforcing at-most-once semantics.
+On the destination chain, once `Delivered`, a message is immutable — late votes are recorded but never re-execute the receiver, enforcing at-most-once semantics.
 
 ### Outgoing Message
 
@@ -129,12 +130,12 @@ sequenceDiagram
     deactivate Router
 ```
 
-1. User calls `Router.send(dstChainId, receiver, payload)` on the source chain.
-2. Router generates `messageId = keccak256(abi.encode(srcChainId, dstChainId, sender, receiver, nonce, keccak256(payload)))`.
-3. Router stores a receipt mapping `messageId → (status: Sent, nonce, adapter, timestamp)`.
-4. Router emits `MessageSent(messageId, dstChainId, sender, receiver, nonce, payload)`.
-5. Router calls `selectedAdapter.send(dstChainId, receiver, abi.encode(messageId, payload))`.
-6. Adapter relays the encoded message to the destination chain via its cross-chain bridge.
+1. User calls `Router.sendMessage(dstChainId, receiver, payload, adapter)` (1-of-1) or `Router.sendMessage(dstChainId, receiver, payload, adapters[], threshold, fees[])` on the source chain.
+2. Router generates `messageId = keccak256(abi.encode(srcChainId, dstChainId, sender, receiver, nonce, quorum, keccak256(payload)))`.
+3. Router marks `messageId → status: Sent`.
+4. Router emits `MessageSent(messageId, ...)` once per adapter (same id) and `MessageDispatched(messageId, quorum, encodedMessage)` once.
+5. Router calls each `adapter.sendMessage{value: fees[i]}(dstChainId, encodedMessage)` — the identical bytes go down every lane.
+6. Each adapter relays the encoded message to the destination chain via its cross-chain bridge.
 
 The nonce is per-(sender, dstChainId) pair, ensuring message ordering for each (source, destination) lane if desired. The Router increments the nonce after each send, and the messageId incorporates it, so retries on different adapters or by different senders use distinct messageIds and are treated as separate messages.
 
@@ -155,55 +156,63 @@ sequenceDiagram
     Adapter->>Router: deliver(decode(payload))
     deactivate Adapter
     activate Router
-    Router->>Router: require m.dstChainId == localChainId
-    Router->>Router: id = MessageLib.id(m), require status[id] == None
-    Router->>Router: status[id] = Delivered
-    Note over Router: emit MessageReceived(id, srcChainId, receiver)
-    alt receiver succeeds
-        Router->>Receiver: onBridgertonMessage(id, srcChainId, sender, payload)
-        Receiver-->>Router: returnData
-        Router->>Router: receipt = (id, dstChainId, true, keccak256(returnData))
-    else receiver reverts
-        Router->>Receiver: onBridgertonMessage(...)
-        Receiver--xRouter: revert (caught)
-        Router->>Router: receipt = (id, dstChainId, false, 0x0)
+    Router->>Router: require m.dstChainId == localChainId, m.quorum >= minQuorum
+    Router->>Router: id = MessageLib.id(m), require !hasDelivered[id][adapter]
+    Router->>Router: count = ++deliveryCount[id]
+    Note over Router: emit MessageDeliveryProgress(id, adapter, count, m.quorum)
+    alt count < m.quorum
+        Router->>Router: return — no execution yet
+    else quorum reached (status still None)
+        Router->>Router: status[id] = Delivered
+        Note over Router: emit MessageReceived(id, srcChainId, receiver)
+        alt receiver succeeds
+            Router->>Receiver: onBridgertonMessage(id, srcChainId, sender, payload)
+            Receiver-->>Router: returnData
+            Router->>Router: receipt = (id, dstChainId, true, keccak256(returnData))
+        else receiver reverts
+            Router->>Receiver: onBridgertonMessage(...)
+            Receiver--xRouter: revert (caught)
+            Router->>Router: receipt = (id, dstChainId, false, 0x0)
+        end
+        Note over Router: emit MessageExecuted(id, srcChainId, success, returnDataHash)
     end
-    Note over Router: emit MessageExecuted(id, success, returnDataHash)
     deactivate Router
 ```
 
-1. Destination adapter receives relayed bytes from the cross-chain bridge and calls `Router.receive(srcChainId, adapter, messageId, sender, receiver, payload)`.
-2. Destination Router checks if `messageId` already has a non-`None` status. If yes, revert (idempotent rejection).
-3. Router executes the receiver: `try IBridgertonReceiver(receiver).onBridgertonMessage(messageId, srcChainId, sender, payload)`.
-4. If the call succeeds, Router stores `(status: Delivered, success: true, returnDataHash: keccak256(returnData))`.
-5. If the call reverts, Router catches the revert, stores `(status: Delivered, success: false, returnDataHash: 0)`, and does NOT fail the transaction.
-6. Router emits `MessageReceived(messageId, srcChainId, sender, receiver, success)` and `MessageExecuted(messageId, srcChainId, sender, receiver, success, returnDataHash)`.
-7. Router queues an ACK entry for the keeper to sign: `(messageId, dstChainId=this chain, success, returnDataHash)`.
+1. Destination adapter receives relayed bytes from the cross-chain bridge and calls `Router.deliver(message)`.
+2. Destination Router verifies the adapter is allowed, the message targets this chain, and its quorum meets the `minQuorum` floor.
+3. Router records one delivery vote for this adapter. The same adapter delivering the same messageId twice reverts (`AlreadyDelivered`); distinct allowed adapters each contribute exactly one vote. `MessageDeliveryProgress(id, adapter, count, threshold)` is emitted per vote.
+4. Below the quorum threshold the call returns — the receiver does not run. Votes arriving after execution are also accepted silently.
+5. At exactly the threshold, Router executes the receiver once: `try IBridgertonReceiver(receiver).onBridgertonMessage(messageId, srcChainId, sender, payload)`.
+6. On success, Router stores `(status: Delivered, success: true, returnDataHash: keccak256(returnData))`; on revert it catches, stores `(status: Delivered, success: false, returnDataHash: 0)`, and does NOT fail the transaction.
+7. Router emits `MessageReceived(messageId, srcChainId, receiver)` and `MessageExecuted(messageId, srcChainId, success, returnDataHash)`.
 
-A reverting receiver never causes the delivery transaction to fail. The keeper later observes `MessageExecuted`, regardless of success, and signs an ACK accordingly.
+A reverting receiver never causes the delivery transaction to fail. The keepers later observe `MessageExecuted`, regardless of success, and sign an ACK accordingly.
 
 ## 6. Acknowledgements
 
-The keeper is responsible for observing message execution, validating finality, and cryptographically signing acknowledgements. Acknowledgements certify that a message was indeed delivered and executed on the destination chain.
+Keepers are responsible for observing message execution, validating finality, and cryptographically co-signing acknowledgements. Acknowledgements certify that a message was indeed delivered and executed on the destination chain.
 
 ### ACK Scheme
 
-After execution, the keeper:
+After execution, each keeper independently:
 
-1. **Observes** the `MessageExecuted` event on the destination chain.
+1. **Observes** the `MessageExecuted` event on the destination chain (the event carries `srcChainId`, so no chain-pairing configuration is needed).
 2. **Waits** for per-chain finality (e.g., 12 blocks deep on Ethereum, finalized tag on Proof-of-Stake chains).
 3. **Re-reads** the receipt directly from the destination Router's contract state to ensure the data is immutable.
 4. **Signs** an EIP-191 message: `keccak256(abi.encode(messageId, dstChainId, success, returnDataHash))`. The signature proves the keeper attests to this exact outcome.
-5. **Calls** `Router.acknowledge(messageId, success, returnDataHash, signature)` on the **source** Router.
 
-The source Router verifies the signature against the keeper's registered address, checks that the dstChainId in the message matches the original messageId's destination, and if valid, updates the receipt status to `Acknowledged`.
+Followers then POST their signatures to the aggregator keeper, which verifies each one against the configured keeper set, buckets by digest (keepers that disagree about the outcome never mix), and — once `ackThreshold` distinct signatures exist — **calls** `Router.acknowledge(receipt, signatures)` on the **source** Router with the signatures sorted by ascending signer address. A solo keeper is simply a 1-of-1 set that signs and submits directly.
+
+The source Router verifies exactly `ackThreshold` signatures, requires strictly ascending recovered signers (equality is impossible, so no duplicates), requires each signer to be a registered keeper, and if valid updates the receipt status to `Acknowledged`.
 
 ### Why this design
 
-- **Cryptographic proof:** The keeper cannot forge an ACK; the signature ties it to the exact outcome.
-- **Finality guarantee:** Waiting for per-chain finality ensures the keeper cannot attest to a message that might revert later.
-- **Simplicity:** EIP-191 is a standard; no custom cryptography.
-- **Destination never sends ACKs:** Only the keeper signs. Destination contracts never call back to the source, eliminating circular dependencies and reducing attack surface.
+- **Cryptographic quorum:** No single keeper (below the threshold) can forge an ACK; each signature ties its signer to the exact outcome.
+- **Finality guarantee:** Waiting for per-chain finality ensures keepers cannot attest to a message that might revert later.
+- **Simplicity:** EIP-191 plus ascending-order dedup; no custom cryptography, no on-chain signature storage.
+- **Destination never sends ACKs:** Only keepers sign. Destination contracts never call back to the source, eliminating circular dependencies and reducing attack surface.
+- **Aggregator is a liveness-only SPOF:** If the aggregator dies, no acknowledgment can be submitted (liveness), but nothing invalid can ever be acknowledged (safety). Followers re-post their signatures on a timeout while the source still reports `Sent`, so an aggregator restart recovers automatically.
 
 <!-- DIAGRAM: ack-flow -->
 ```mermaid
@@ -232,25 +241,27 @@ sequenceDiagram
     end
 ```
 
-## 7. Retry
+## 7. Retry and Failover
 
-If a sender does not receive an acknowledgement within a configurable timeout, it may retry the message. Retries are flexible and transparent:
+When a message sits unacknowledged — a bridge in its adapter set is down, or the single adapter of a 1-of-1 send stalled — anyone can re-transmit it, and the keeper does so automatically.
 
 **Retry semantics:**
 
-1. Sender calls `Router.retryMessage(messageId)` on the source chain, optionally specifying a different adapter.
-2. Router checks that the original message was in `Sent` status and has not been `Acknowledged`.
-3. Router emits `MessageRetried(messageId, newAdapter)` and calls the new adapter's `sendMessage()` method with the same payload.
-4. Destination Router receives the relayed message and checks idempotency: the messageId already has a non-`None` status, so it reverts the `deliver()` call.
-5. Destination Router does **not** re-execute the receiver. The receipt is unchanged.
-6. Keeper observes the original `MessageExecuted` event (from the first delivery, not the retry), re-attests to the same outcome, and sends the ACK.
+1. Any caller (the keeper's retry manager in practice) calls `Router.retryMessage(message, adapter)` on the source chain, specifying any allowed adapter.
+2. Router checks that `MessageLib.id(message)` is in `Sent` status (so only the exact original bytes can be replayed) and that the adapter is allowed. There is no sender check: the caller pays the fee, and tampered bytes hash to an unknown id.
+3. Router emits `MessageRetried(messageId, adapter)` and calls the adapter's `sendMessage()` method with the same encoded message.
+4. On the destination, the retry is one more delivery vote. If the retrying adapter already delivered this id, the vote is rejected (`AlreadyDelivered`); a new adapter's vote counts toward the quorum and can be exactly the vote that completes it.
+5. Once the quorum executes, later votes are silently accepted; the receiver never runs twice and the receipt is unchanged.
+6. Keepers observe the (single) `MessageExecuted` event and acknowledge as usual.
+
+**Keeper auto-failover:** the keeper reconstructs every outbound message from `MessageDispatched` (verifying the bytes hash to the observed id before ever spending gas), tracks which adapters were tried (`MessageSent`/`MessageRetried`) and which delivered (`MessageDeliveryProgress`), and when a message exceeds `retry.timeoutMs` without meeting its quorum, re-transmits it through an untried adapter that passes an `estimateFee` health check — up to `maxRetriesPerMessage` times.
 
 **Why this works:**
 
-- The messageId is invariant across retries, so the destination idempotency check always recognizes retried messages.
-- The adapter is swappable; a retry on a different bridge (e.g., from Chainlink to LayerZero) succeeds transparently.
-- No double-execution. The receiver is protected by the idempotency check and never runs twice.
-- Timeout and retry logic is the sender's responsibility; the protocol merely enforces idempotency.
+- The messageId is invariant across retries, so destination vote accounting always recognizes retried messages.
+- The adapter is swappable; a retry on a different bridge (e.g., from Chainlink to LayerZero) counts toward the same quorum.
+- No double-execution. The receiver is protected by the quorum/idempotency check and never runs twice.
+- Permissionless retry has no authority: it can only replay bytes the Router already committed to, so opening it up costs nothing in safety and buys automatic failover with zero role plumbing.
 
 <!-- DIAGRAM: retry-flow -->
 ```mermaid
@@ -264,35 +275,37 @@ sequenceDiagram
     Sender->>RouterA: sendMessage(..., adapter1)
     RouterA->>A1: sendMessage(dstChainId, encode(m))
     Note over A1,RouterB: transport stalls — no delivery, no ACK
-    Note over Sender: ACK timeout expires (off-chain decision)
+    Note over Sender: retry timeout expires (keeper's retry manager, or anyone)
     Sender->>RouterA: retryMessage(m, adapter2)
     activate RouterA
     RouterA->>RouterA: require MessageLib.id(m) has status Sent
-    RouterA->>RouterA: require m.sender == msg.sender
+    RouterA->>RouterA: require adapter2 allowed (permissionless caller)
     RouterA->>A2: sendMessage(dstChainId, encode(m))  — SAME messageId
     Note over RouterA: emit MessageRetried(id, adapter2)
     deactivate RouterA
     A2->>RouterB: deliver(m)
-    alt first attempt never landed
-        RouterB->>RouterB: status None → Delivered, execute receiver
-    else first attempt landed after all
-        RouterB--xA2: revert AlreadyDelivered (idempotency)
+    alt adapter2 had not delivered yet
+        RouterB->>RouterB: one more vote; executes receiver if quorum reached
+    else adapter2 already delivered this id
+        RouterB--xA2: revert AlreadyDelivered (per-adapter idempotency)
     end
 ```
 
 ## 8. Keeper
 
-The keeper is an off-chain service that observes destination chains, validates message execution under finality guarantees, and relays signed acknowledgements to the source chains. It is a stateless, asynchronous processor organized as a six-stage pipeline.
+The keeper is an off-chain service that observes any number of chains, validates message execution under finality guarantees, co-signs acknowledgements, and drives delivery failover. The ack path is a stateless, asynchronous six-stage pipeline; the failover path is a parallel watcher/store/retry loop.
 
 ### Keeper Configuration
 
-Each keeper instance is configured with a list of monitored chains. Per chain:
+Each keeper instance is configured with a list of monitored chains — any topology works, since watchers read the source chain of each execution from the `MessageExecuted` event itself. Per chain:
 
 - `chainId`: The on-chain identifier (e.g., 1 for Ethereum mainnet, 137 for Polygon).
 - `rpc`: The RPC endpoint to query and listen for events.
 - `router`: The address of the Router contract on this chain.
+- `adapters`: Named adapter addresses, the candidate pool for automatic retries.
 - `finality`: A per-chain finality policy (e.g., `{ type: "blockDepth", value: 12 }` for Ethereum, `{ type: "finalized" }` for Proof-of-Stake).
-- `signerPrivateKey`: The keeper's signing key (for producing EIP-191 ACKs).
+
+Plus a process-level `keeper` block — `privateKey`, `role` (`solo`, `aggregator` with a `listenPort`, or `follower` with an `aggregatorUrl`), the quorum's `keeperAddresses`, and `ackThreshold` — and a `retry` block (`enabled`, `timeoutMs`, `maxRetriesPerMessage`). A legacy top-level `keeperPrivateKey` still loads as a solo keeper.
 
 ### Pipeline Stages
 
@@ -325,22 +338,28 @@ flowchart TD
 
 5. **Signer:** Constructs the EIP-191 message `keccak256(abi.encode(messageId, dstChainId, success, returnDataHash))`, signs it with the keeper's private key, and generates the signature. Outputs a signed ACK: `(messageId, dstChainId, success, returnDataHash, signature)`.
 
-6. **Ack Sender:** Takes the signed ACK and calls `Router.acknowledge(...)` on the **source** chain (determined by the messageId's embedded srcChainId). Retries on transient RPC errors. Once the transaction is confirmed, the keeper's work is done.
+6. **Ack Strategy:** Role-dependent handling of the signed ACK. A **solo** keeper submits `acknowledge(receipt, [sig])` on the source chain (read from the observation's `srcChainId`) directly. A **follower** POSTs `(receipt, signature, srcChainId)` to the aggregator's `/ack-signatures` endpoint and re-posts on a timeout while the source still reports `Sent`. The **aggregator** feeds its own and followers' signatures into a `SigCollector` — which verifies each against the keeper set and buckets by receipt digest — and submits the sorted quorum on-chain once `ackThreshold` distinct signatures exist.
 
-Each stage is injection-friendly: implementations can be swapped without redesigning the pipeline. For example, in a future multi-keeper quorum scenario, the Signer stage would collect signatures from N keepers and threshold them, but the Watcher, Observation Queue, Finality Monitor, and Verifier remain unchanged.
+Each stage is injection-friendly: implementations can be swapped without redesigning the pipeline — the 0.2 multi-keeper quorum changed only the last stage.
+
+### Failover Loop
+
+Alongside the ack pipeline, a solo or aggregator keeper with `retry.enabled` runs:
+
+1. **Sent Watcher (per chain):** Tails the Router for `MessageDispatched` (captures the exact encoded message), `MessageSent`/`MessageRetried` (adapters tried), `MessageAcknowledged` (closes the record), and `MessageDeliveryProgress` (destination votes).
+2. **Message Store:** Reconstructs each message and verifies the keeper-side `MessageLib.id` mirror against the observed id before storing — the keeper never spends gas on bytes it cannot prove are the original message.
+3. **Retry Manager:** When a message exceeds `retry.timeoutMs` without meeting its delivery quorum (and is not acked, and has retries left), it picks an untried adapter (falling back to least-recently-tried), health-checks it via `estimateFee`, and submits `retryMessage{value: fee}` on the source chain. Each retry re-arms the timeout.
 
 ## 9. Future Extensions
 
-The Bridgerton protocol's minimalist design makes it extensible without requiring a redesign:
-
-- **Multi-keeper quorum:** Today, a single keeper produces ACKs. Tomorrow, multiple keepers can independently observe and sign. The Signer stage becomes a threshold-signature collector, and the source Router verifies that a quorum (e.g., 2-of-3) of keepers attested. No changes to the Router's core logic.
+The Bridgerton protocol's minimalist design makes it extensible without requiring a redesign. Multi-keeper ACK quorum, M-of-N bridge delivery quorum, keeper-driven failover, and N-chain topologies all shipped in 0.2 with zero adapter changes. Still ahead:
 
 - **Token transfers via ITokenAdapter:** Message payloads can encode token transfer intent. A new `ITokenAdapter` interface allows receivers to unpack and execute token moves (e.g., minting, burning, or fee deductions) deterministically. Tokens stay in the payload; the Router never touches them.
 
-- **Routing policies:** The Router's `sendMessage()` method can be enhanced to accept a routing policy (e.g., "use the cheapest bridge," "use redundant adapters," or "failover to LayerZero if Chainlink is down"). The Router selects the adapter(s) and relays accordingly, all without changing the message format or idempotency scheme.
+- **Routing policies:** The quorum overload already accepts an explicit adapter set; a policy layer can be built on top (e.g., "use the cheapest bridge," "bias toward historically healthy lanes") without changing the message format or idempotency scheme.
 
-- **Failover and adaptive routing:** If an adapter's cross-chain bridge is congested, the keeper can trigger a retry on a different adapter and bias future sends toward the healthier bridge. The Finality Monitor and Verifier can be extended to detect stuck messages and escalate.
+- **Threshold signatures:** Instead of M concatenated keeper signatures, the ack path can move to a (k, n) threshold scheme (BLS/FROST) — one signature on-chain, same state machine.
 
-- **Threshold signatures:** Instead of a single keeper signature, the Signer stage can orchestrate a (k, n) threshold signature scheme. No protocol changes—just a different signature format.
+- **Aggregator high availability:** The single ack aggregator is a liveness-only single point of failure. Follower re-posting already covers restarts; leader election or a shared signature store would remove the gap entirely.
 
 In all cases, the Router's message ID generation, idempotency checks, and state machine remain constant. The protocol's "gravity" is its immutable message ID, not a centralized authority.
