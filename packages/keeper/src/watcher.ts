@@ -19,7 +19,7 @@ export interface WatcherClient {
     fromBlock: bigint;
     toBlock: bigint;
   }): Promise<Array<{
-    args: { messageId: `0x${string}`; success: boolean; returnDataHash: `0x${string}` };
+    args: { messageId: `0x${string}`; srcChainId: bigint; success: boolean; returnDataHash: `0x${string}` };
     transactionHash: `0x${string}`;
     blockNumber: bigint;
   }>>;
@@ -33,8 +33,6 @@ export interface WatcherOptions {
   client: WatcherClient;
   /** Destination chain configuration being watched. */
   cfg: ChainConfig;
-  /** Paired source chain ID. */
-  srcChainId: number;
   /** Interval in milliseconds between observation polls. */
   pollIntervalMs: number;
   /** Injectable clock function, defaulting to Date.now. */
@@ -106,7 +104,7 @@ export function createWatcher(opts: WatcherOptions): WatcherHandle {
 
       for (const log of logs) {
         const observation: Observation = {
-          srcChainId: opts.srcChainId,
+          srcChainId: Number(log.args.srcChainId),
           dstChainId: opts.cfg.chainId,
           messageId: log.args.messageId,
           success: log.args.success,

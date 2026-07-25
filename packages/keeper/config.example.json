@@ -5,6 +5,11 @@
       "name": "sepolia",
       "rpc": "https://rpc.sepolia.org",
       "router": "0x0000000000000000000000000000000000000001",
+      "adapters": {
+        "ccip": "0x0000000000000000000000000000000000000011",
+        "layerzero": "0x0000000000000000000000000000000000000012",
+        "wormhole": "0x0000000000000000000000000000000000000013"
+      },
       "finality": {
         "type": "blocks",
         "depth": 5
@@ -15,12 +20,27 @@
       "name": "base-sepolia",
       "rpc": "https://sepolia.base.org",
       "router": "0x0000000000000000000000000000000000000001",
+      "adapters": {
+        "ccip": "0x0000000000000000000000000000000000000011",
+        "layerzero": "0x0000000000000000000000000000000000000012",
+        "wormhole": "0x0000000000000000000000000000000000000013"
+      },
       "finality": {
         "type": "finalized"
       }
     }
   ],
-  "keeperPrivateKey": "0x0000000000000000000000000000000000000000000000000000000000000001",
+  "keeper": {
+    "privateKey": "0x0000000000000000000000000000000000000000000000000000000000000001",
+    "role": "solo",
+    "keeperAddresses": [],
+    "ackThreshold": 1
+  },
+  "retry": {
+    "enabled": false,
+    "timeoutMs": 60000,
+    "maxRetriesPerMessage": 3
+  },
   "ackTimeoutMs": 600000,
   "pollIntervalMs": 5000
 }

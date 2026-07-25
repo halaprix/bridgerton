@@ -79,7 +79,7 @@ describe('pipeline', () => {
     expect(queue.size()).toBe(0);
     expect(verifyMock).toHaveBeenCalledWith(sampleObservation);
     expect(signMock).toHaveBeenCalledWith(sampleReceipt);
-    expect(sendAckMock).toHaveBeenCalledWith(sampleReceipt, '0xsig');
+    expect(sendAckMock).toHaveBeenCalledWith(sampleObservation, sampleReceipt, '0xsig');
   });
 
   it('not-final observation: defers and keeps observation in queue', async () => {

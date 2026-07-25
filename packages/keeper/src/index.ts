@@ -11,20 +11,21 @@ import { createWatcher, type WatcherClient } from './watcher.js';
 /** Entrypoint for starting the Bridgerton keeper daemon. */
 const configPath = process.argv[2] ?? './config.example.json';
 const cfg = loadConfig(configPath);
-const account = privateKeyToAccount(cfg.keeperPrivateKey);
+const account = privateKeyToAccount(cfg.keeper.privateKey);
 const queue = new ObservationQueue();
 
+const chainById = new Map(cfg.chains.map((c) => [c.chainId, c]));
 const publicClients = new Map(cfg.chains.map((c) => [c.chainId, createPublicClient({ transport: http(c.rpc) })]));
 const walletClients = new Map(
   cfg.chains.map((c) => [c.chainId, createWalletClient({ account, transport: http(c.rpc) })]),
 );
 
+// Every chain is watched as a potential destination; the source chain of each
+// execution is read from the MessageExecuted event itself.
 for (const chain of cfg.chains) {
-  const otherChain = cfg.chains.find((c) => c.chainId !== chain.chainId) ?? chain;
   const watcher = createWatcher({
     client: publicClients.get(chain.chainId)! as unknown as WatcherClient,
     cfg: chain,
-    srcChainId: otherChain.chainId,
     pollIntervalMs: cfg.pollIntervalMs,
     onObservation: (o) => queue.push(o),
   });
@@ -45,18 +46,20 @@ setInterval(async () => {
             return publicClients.get(cid)!.getBlockNumber();
           }
         },
-        policyFor: (cid) => cfg.chains.find((c) => c.chainId === cid)!.finality,
+        policyFor: (cid) => chainById.get(cid)!.finality,
       },
-      verify: (o) =>
-        verify(
-          publicClients.get(o.dstChainId)! as unknown as VerifierClient,
-          o,
-          cfg.chains.find((c) => c.chainId === o.dstChainId)!.router,
-        ),
+      verify: (o) => {
+        const dstChain = chainById.get(o.dstChainId);
+        if (!dstChain) return Promise.resolve(null);
+        return verify(publicClients.get(o.dstChainId)! as unknown as VerifierClient, o, dstChain.router);
+      },
       sign: (r) => signAck(r, account),
-      sendAck: (r, sig) => {
-        const srcChain = cfg.chains.find((c) => c.chainId !== Number(r.dstChainId)) ?? cfg.chains[0];
-        return sendAck(walletClients.get(srcChain.chainId)! as unknown as AckWallet, srcChain.router, r, sig);
+      sendAck: (o, r, sig) => {
+        const srcChain = chainById.get(o.srcChainId);
+        if (!srcChain) {
+          return Promise.reject(new Error(`Observed message from unconfigured source chain ${o.srcChainId}`));
+        }
+        return sendAck(walletClients.get(srcChain.chainId)! as unknown as AckWallet, srcChain.router, r, [sig]);
       },
       log: console.log,
     });
