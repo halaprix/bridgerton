@@ -1,11 +1,15 @@
 import { createPublicClient, createWalletClient, http } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
-import { routerAbi } from './abi.js';
+import { adapterAbi, routerAbi } from './abi.js';
 import { sendAck, type AckWallet } from './ackSender.js';
 import { createAckStrategy } from './ackStrategy.js';
 import { loadConfig } from './config.js';
+import { encodeMessage, MessageStore } from './messageStore.js';
 import { tick } from './pipeline.js';
 import { ObservationQueue } from './queue.js';
+import { AckTimeoutTracker } from './retry.js';
+import { createRetryManager, type RetryManager } from './retryManager.js';
+import { createSentWatcher, type SentWatcherClient } from './sentWatcher.js';
 import { signAck } from './signer.js';
 import { verify, type VerifierClient } from './verifier.js';
 import { createWatcher, type WatcherClient } from './watcher.js';
@@ -58,6 +62,52 @@ const ackStrategy = createAckStrategy({
   log: console.log,
 });
 
+// Automatic delivery failover: watch message lifecycles on every chain and re-transmit
+// stalled messages via untried adapters. Only the aggregator (or a solo keeper) retries;
+// duplicate retries from followers would be on-chain-safe but waste gas.
+let retryManager: RetryManager | null = null;
+if (cfg.retry.enabled && cfg.keeper.role !== 'follower') {
+  const store = new MessageStore();
+  const tracker = new AckTimeoutTracker(cfg.retry.timeoutMs);
+
+  for (const chain of cfg.chains) {
+    const sentWatcher = createSentWatcher({
+      client: publicClients.get(chain.chainId)! as unknown as SentWatcherClient,
+      cfg: chain,
+      pollIntervalMs: cfg.pollIntervalMs,
+      store,
+      tracker,
+    });
+    sentWatcher.start();
+  }
+
+  retryManager = createRetryManager({
+    store,
+    tracker,
+    retry: cfg.retry,
+    adaptersFor: (chainId) => chainById.get(chainId)?.adapters ?? {},
+    estimateFee: async (chainId, adapter, message) => {
+      const fee = await publicClients.get(chainId)!.readContract({
+        address: adapter,
+        abi: adapterAbi,
+        functionName: 'estimateFee',
+        args: [message.dstChainId, encodeMessage(message)],
+      });
+      return fee;
+    },
+    submitRetry: (chainId, message, adapter, fee) =>
+      walletClients.get(chainId)!.writeContract({
+        address: chainById.get(chainId)!.router,
+        abi: routerAbi,
+        functionName: 'retryMessage',
+        args: [message, adapter],
+        value: fee,
+        chain: null,
+      }),
+    log: console.log,
+  });
+}
+
 setInterval(async () => {
   try {
     const res = await tick({
@@ -87,6 +137,12 @@ setInterval(async () => {
       console.log(`[tick] acked=${res.acked} dropped=${res.dropped} deferred=${res.deferred}`);
     }
     await ackStrategy.tick();
+    if (retryManager) {
+      const retried = await retryManager.retryTick();
+      if (retried > 0) {
+        console.log(`[retry] submitted ${retried} delivery ${retried === 1 ? 'retry' : 'retries'}`);
+      }
+    }
   } catch (err) {
     console.error('[tick error]', err);
   }

@@ -1,4 +1,5 @@
 import { routerAbi } from './abi.js';
+import { createEventPoller, type EventPollerHandle } from './eventPoller.js';
 import type { ChainConfig, Observation } from './types.js';
 
 /**
@@ -64,43 +65,25 @@ if (!messageExecutedEvent) {
 /**
  * Creates a watcher that periodically polls a destination chain for `MessageExecuted` events.
  *
+ * The source chain of each execution is read from the event's `srcChainId` argument,
+ * so the watcher needs no knowledge of the overall chain topology.
+ *
  * @param opts - Watcher configuration options.
  * @returns Watcher handle with `start`, `stop`, and `lastScannedBlock` methods.
  */
 export function createWatcher(opts: WatcherOptions): WatcherHandle {
-  let intervalId: ReturnType<typeof setInterval> | null = null;
-  let lastScanned: bigint | null = null;
-  let isScanning = false;
-
   const now = opts.now ?? Date.now;
 
-  async function tick(): Promise<void> {
-    if (isScanning) return;
-    isScanning = true;
-
-    try {
-      const latest = await opts.client.getBlockNumber();
-
-      if (lastScanned === null) {
-        lastScanned = latest;
-        return;
-      }
-
-      if (latest <= lastScanned) {
-        return;
-      }
-
-      const fromBlock = lastScanned + 1n;
-      const toBlock = latest;
-
+  const poller: EventPollerHandle = createEventPoller({
+    getBlockNumber: () => opts.client.getBlockNumber(),
+    pollIntervalMs: opts.pollIntervalMs,
+    async scan(fromBlock, toBlock) {
       const logs = await opts.client.getLogs({
         address: opts.cfg.router,
         event: messageExecutedEvent!,
         fromBlock,
         toBlock,
       });
-
-      lastScanned = toBlock;
 
       for (const log of logs) {
         const observation: Observation = {
@@ -115,42 +98,8 @@ export function createWatcher(opts: WatcherOptions): WatcherHandle {
         };
         opts.onObservation(observation);
       }
-    } catch (err) {
-      console.error(err);
-    } finally {
-      isScanning = false;
-    }
-  }
+    },
+  });
 
-  function start(): void {
-    if (intervalId !== null) return;
-
-    opts.client
-      .getBlockNumber()
-      .then((bn) => {
-        if (lastScanned === null) {
-          lastScanned = bn;
-        }
-      })
-      .catch((err) => console.error(err));
-
-    intervalId = setInterval(tick, opts.pollIntervalMs);
-  }
-
-  function stop(): void {
-    if (intervalId !== null) {
-      clearInterval(intervalId);
-      intervalId = null;
-    }
-  }
-
-  function lastScannedBlock(): bigint {
-    return lastScanned ?? 0n;
-  }
-
-  return {
-    start,
-    stop,
-    lastScannedBlock,
-  };
+  return poller;
 }
