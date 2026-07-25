@@ -1,6 +1,8 @@
 import { createPublicClient, createWalletClient, http } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
+import { routerAbi } from './abi.js';
 import { sendAck, type AckWallet } from './ackSender.js';
+import { createAckStrategy } from './ackStrategy.js';
 import { loadConfig } from './config.js';
 import { tick } from './pipeline.js';
 import { ObservationQueue } from './queue.js';
@@ -32,6 +34,30 @@ for (const chain of cfg.chains) {
   watcher.start();
 }
 
+const ackStrategy = createAckStrategy({
+  keeper: cfg.keeper,
+  ackTimeoutMs: cfg.ackTimeoutMs,
+  submitAck: (srcChainId, r, sigs) => {
+    const srcChain = chainById.get(srcChainId);
+    if (!srcChain) {
+      return Promise.reject(new Error(`Cannot acknowledge on unconfigured source chain ${srcChainId}`));
+    }
+    return sendAck(walletClients.get(srcChainId)! as unknown as AckWallet, srcChain.router, r, sigs);
+  },
+  readSourceStatus: async (srcChainId, messageId) => {
+    const srcChain = chainById.get(srcChainId);
+    if (!srcChain) throw new Error(`Unknown source chain ${srcChainId}`);
+    const status = await publicClients.get(srcChainId)!.readContract({
+      address: srcChain.router,
+      abi: routerAbi,
+      functionName: 'statusOf',
+      args: [messageId],
+    });
+    return Number(status);
+  },
+  log: console.log,
+});
+
 setInterval(async () => {
   try {
     const res = await tick({
@@ -54,21 +80,18 @@ setInterval(async () => {
         return verify(publicClients.get(o.dstChainId)! as unknown as VerifierClient, o, dstChain.router);
       },
       sign: (r) => signAck(r, account),
-      sendAck: (o, r, sig) => {
-        const srcChain = chainById.get(o.srcChainId);
-        if (!srcChain) {
-          return Promise.reject(new Error(`Observed message from unconfigured source chain ${o.srcChainId}`));
-        }
-        return sendAck(walletClients.get(srcChain.chainId)! as unknown as AckWallet, srcChain.router, r, [sig]);
-      },
+      sendAck: (o, r, sig) => ackStrategy.sendAck(o, r, sig),
       log: console.log,
     });
     if (res.acked > 0 || res.dropped > 0 || res.deferred > 0) {
       console.log(`[tick] acked=${res.acked} dropped=${res.dropped} deferred=${res.deferred}`);
     }
+    await ackStrategy.tick();
   } catch (err) {
     console.error('[tick error]', err);
   }
 }, cfg.pollIntervalMs);
 
-console.log(`Bridgerton keeper started with ${cfg.chains.length} chains. Key: ${account.address}`);
+console.log(
+  `Bridgerton keeper started with ${cfg.chains.length} chains as ${cfg.keeper.role}. Key: ${account.address}`,
+);
