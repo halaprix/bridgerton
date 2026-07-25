@@ -47,6 +47,7 @@ contract RouterRetryTest is Test {
             sender: address(this),
             receiver: receiver,
             nonce: 1,
+            quorum: 1,
             payload: payload
         });
 
@@ -88,18 +89,26 @@ contract RouterRetryTest is Test {
         (uint8 v, bytes32 rSig, bytes32 sSig) = vm.sign(KEEPER_PK, ethSignedDigest);
         bytes memory signature = abi.encodePacked(rSig, sSig, v);
 
-        router.acknowledge(r, signature);
+        bytes[] memory sigs = new bytes[](1);
+        sigs[0] = signature;
+        router.acknowledge(r, sigs);
         assertEq(uint8(router.statusOf(sentMessageId)), uint8(MessageStatus.Acknowledged));
 
         vm.expectRevert(Router.InvalidStatus.selector);
         router.retryMessage(sentMessage, address(adapter2));
     }
 
-    function test_RevertWhen_RetryNotSender() public {
+    function test_RetryIsPermissionless() public {
         address other = address(0xDEAD);
+
+        vm.expectEmit(true, true, false, true);
+        emit MessageRetried(sentMessageId, address(adapter2));
+
         vm.prank(other);
-        vm.expectRevert(Router.NotSender.selector);
         router.retryMessage(sentMessage, address(adapter2));
+
+        assertEq(adapter2.callCount(), 1, "Adapter2 should be called once");
+        assertEq(uint8(router.statusOf(sentMessageId)), uint8(MessageStatus.Sent), "Status should remain Sent");
     }
 
     function test_RevertWhen_RetryUnknownMessage() public {
@@ -109,6 +118,7 @@ contract RouterRetryTest is Test {
             sender: address(this),
             receiver: receiver,
             nonce: 999,
+            quorum: 1,
             payload: abi.encode("unknown")
         });
 

@@ -50,6 +50,7 @@ contract WormholeAdapterForkTest is Test {
             sender: address(0x1111),
             receiver: address(0x2222),
             nonce: 1,
+            quorum: 1,
             payload: bytes("hello")
         });
         sampleEncodedMessage = MessageLib.encode(msgObj);

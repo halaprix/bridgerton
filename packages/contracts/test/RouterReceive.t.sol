@@ -22,8 +22,13 @@ contract RouterReceiveTest is Test {
     address public owner = address(0x10);
 
     event MessageReceived(bytes32 indexed messageId, uint64 indexed srcChainId, address indexed receiver);
-    event MessageExecuted(bytes32 indexed messageId, bool success, bytes32 returnDataHash);
+    event MessageExecuted(bytes32 indexed messageId, uint64 indexed srcChainId, bool success, bytes32 returnDataHash);
     event MessageAcknowledged(bytes32 indexed messageId, bool success);
+
+    function _sigs(bytes memory sig) internal pure returns (bytes[] memory arr) {
+        arr = new bytes[](1);
+        arr[0] = sig;
+    }
 
     function setUp() public {
         keeper = vm.addr(KEEPER_PK);
@@ -42,6 +47,7 @@ contract RouterReceiveTest is Test {
             sender: address(0x123),
             receiver: address(receiver),
             nonce: 1,
+            quorum: 1,
             payload: abi.encode("test payload")
         });
     }
@@ -75,7 +81,7 @@ contract RouterReceiveTest is Test {
         emit MessageReceived(messageId, SRC_CHAIN_ID, address(receiver));
 
         vm.expectEmit(true, true, true, true);
-        emit MessageExecuted(messageId, true, keccak256(abi.encode("ok")));
+        emit MessageExecuted(messageId, SRC_CHAIN_ID, true, keccak256(abi.encode("ok")));
 
         vm.prank(address(adapter));
         router.deliver(m);
@@ -96,6 +102,7 @@ contract RouterReceiveTest is Test {
             sender: address(0x123),
             receiver: address(receiver),
             nonce: 1,
+            quorum: 1,
             payload: abi.encode("wrong chain payload")
         });
 
@@ -121,7 +128,7 @@ contract RouterReceiveTest is Test {
         bytes32 messageId = MessageLib.id(m);
 
         vm.expectEmit(true, true, true, true);
-        emit MessageExecuted(messageId, false, bytes32(0));
+        emit MessageExecuted(messageId, SRC_CHAIN_ID, false, bytes32(0));
 
         vm.prank(address(adapter));
         router.deliver(m);
@@ -151,7 +158,7 @@ contract RouterReceiveTest is Test {
         vm.expectEmit(true, true, true, true);
         emit MessageAcknowledged(messageId, true);
 
-        router.acknowledge(r, signature);
+        router.acknowledge(r, _sigs(signature));
 
         assertEq(uint8(router.statusOf(messageId)), uint8(MessageStatus.Acknowledged), "Status should be Acknowledged");
 
@@ -177,8 +184,8 @@ contract RouterReceiveTest is Test {
         (uint8 v, bytes32 rSig, bytes32 sSig) = vm.sign(BAD_PK, ethSignedDigest);
         bytes memory signature = abi.encodePacked(rSig, sSig, v);
 
-        vm.expectRevert(Router.InvalidKeeperSignature.selector);
-        router.acknowledge(r, signature);
+        vm.expectRevert(Router.InvalidMultiSigKeeper.selector);
+        router.acknowledge(r, _sigs(signature));
     }
 
     function test_RevertWhen_AckWrongStatus() public {
@@ -191,7 +198,7 @@ contract RouterReceiveTest is Test {
         bytes memory sig1 = abi.encodePacked(rSig1, sSig1, v1);
 
         vm.expectRevert(Router.InvalidStatus.selector);
-        router.acknowledge(r1, sig1);
+        router.acknowledge(r1, _sigs(sig1));
 
         bytes memory payload = abi.encode("send payload");
         bytes32 messageId = router.sendMessage(DST_CHAIN_ID, address(receiver), payload, address(adapter));
@@ -204,9 +211,9 @@ contract RouterReceiveTest is Test {
         (uint8 v2, bytes32 rSig2, bytes32 sSig2) = vm.sign(KEEPER_PK, ECDSA.toEthSignedMessageHash(digest2));
         bytes memory sig2 = abi.encodePacked(rSig2, sSig2, v2);
 
-        router.acknowledge(r2, sig2);
+        router.acknowledge(r2, _sigs(sig2));
 
         vm.expectRevert(Router.InvalidStatus.selector);
-        router.acknowledge(r2, sig2);
+        router.acknowledge(r2, _sigs(sig2));
     }
 }

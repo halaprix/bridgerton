@@ -59,6 +59,7 @@ contract WormholeAdapterTest is Test {
             sender: address(this),
             receiver: address(receiver),
             nonce: 1,
+            quorum: 1,
             payload: payload
         });
         bytes memory encoded = MessageLib.encode(m);
@@ -99,6 +100,7 @@ contract WormholeAdapterTest is Test {
             sender: address(0x1),
             receiver: address(receiver),
             nonce: 1,
+            quorum: 1,
             payload: abi.encode("inbound message")
         });
         bytes memory encoded = MessageLib.encode(m);
@@ -117,6 +119,7 @@ contract WormholeAdapterTest is Test {
             sender: address(0x1),
             receiver: address(receiver),
             nonce: 1,
+            quorum: 1,
             payload: abi.encode("inbound message")
         });
         bytes memory encoded = MessageLib.encode(m);
@@ -133,6 +136,7 @@ contract WormholeAdapterTest is Test {
             sender: address(0x1),
             receiver: address(receiver),
             nonce: 1,
+            quorum: 1,
             payload: abi.encode("inbound message")
         });
         bytes memory encoded = MessageLib.encode(m);
@@ -150,6 +154,7 @@ contract WormholeAdapterTest is Test {
             sender: address(0x1),
             receiver: address(receiver),
             nonce: 1,
+            quorum: 1,
             payload: abi.encode("inbound message")
         });
         bytes memory encoded = MessageLib.encode(m);

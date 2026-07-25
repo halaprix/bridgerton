@@ -12,6 +12,7 @@ contract MessageLibTest is Test {
             sender: address(0x1111),
             receiver: address(0x2222),
             nonce: 42,
+            quorum: 1,
             payload: abi.encode("Hello Bridgerton")
         });
 
@@ -21,6 +22,7 @@ contract MessageLibTest is Test {
             sender: address(0x1111),
             receiver: address(0x2222),
             nonce: 42,
+            quorum: 1,
             payload: abi.encode("Hello Bridgerton")
         });
 
@@ -37,6 +39,7 @@ contract MessageLibTest is Test {
             sender: address(0x1111),
             receiver: address(0x2222),
             nonce: 1,
+            quorum: 1,
             payload: abi.encode("Hello Bridgerton")
         });
 
@@ -46,6 +49,7 @@ contract MessageLibTest is Test {
             sender: address(0x1111),
             receiver: address(0x2222),
             nonce: 2,
+            quorum: 1,
             payload: abi.encode("Hello Bridgerton")
         });
 
@@ -55,6 +59,30 @@ contract MessageLibTest is Test {
         assertTrue(id1 != id2, "ID should change when nonce changes");
     }
 
+    function test_IdChangesWithQuorum() public pure {
+        MessageLib.Message memory msg1 = MessageLib.Message({
+            srcChainId: 1,
+            dstChainId: 10,
+            sender: address(0x1111),
+            receiver: address(0x2222),
+            nonce: 1,
+            quorum: 1,
+            payload: abi.encode("Hello Bridgerton")
+        });
+
+        MessageLib.Message memory msg2 = MessageLib.Message({
+            srcChainId: 1,
+            dstChainId: 10,
+            sender: address(0x1111),
+            receiver: address(0x2222),
+            nonce: 1,
+            quorum: 2,
+            payload: abi.encode("Hello Bridgerton")
+        });
+
+        assertTrue(MessageLib.id(msg1) != MessageLib.id(msg2), "ID should change when quorum changes");
+    }
+
     function test_EncodeDecodeRoundTrip() public pure {
         MessageLib.Message memory originalMsg = MessageLib.Message({
             srcChainId: 100,
@@ -62,6 +90,7 @@ contract MessageLibTest is Test {
             sender: address(0xABCD),
             receiver: address(0xDCBA),
             nonce: 999,
+            quorum: 1,
             payload: hex"deadbeef"
         });
 

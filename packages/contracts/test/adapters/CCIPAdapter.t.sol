@@ -74,6 +74,7 @@ contract CCIPAdapterTest is Test {
             sender: address(this),
             receiver: address(receiver),
             nonce: 1,
+            quorum: 1,
             payload: abi.encode("ccip test")
         });
         bytes memory encoded = MessageLib.encode(m);
@@ -115,6 +116,7 @@ contract CCIPAdapterTest is Test {
             sender: address(0xAA),
             receiver: address(receiver),
             nonce: 1,
+            quorum: 1,
             payload: abi.encode("inbound test")
         });
         bytes memory encoded = MessageLib.encode(m);

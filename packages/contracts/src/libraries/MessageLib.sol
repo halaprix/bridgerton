@@ -19,6 +19,7 @@ library MessageLib {
     /// @param sender Original sender contract or account address on source chain.
     /// @param receiver Target recipient contract address on destination chain.
     /// @param nonce Monotonically incrementing per-source-router sequence number.
+    /// @param quorum Number of distinct adapter deliveries required before destination execution (M of N).
     /// @param payload Arbitrary message data byte payload.
     struct Message {
         uint64 srcChainId;
@@ -26,6 +27,7 @@ library MessageLib {
         address sender;
         address receiver;
         uint64 nonce;
+        uint8 quorum;
         bytes payload;
     }
 
@@ -43,11 +45,15 @@ library MessageLib {
 
     /// @notice Computes the unique deterministic identifier for a cross-chain message.
     /// @dev Derives the message ID by hashing the message fields along with the keccak256 hash of its payload:
-    /// keccak256(abi.encode(m.srcChainId, m.dstChainId, m.sender, m.receiver, m.nonce, keccak256(m.payload))).
+    /// keccak256(abi.encode(m.srcChainId, m.dstChainId, m.sender, m.receiver, m.nonce, m.quorum, keccak256(m.payload))).
+    /// The quorum threshold is bound into the ID so a relaying adapter cannot lower it without producing a
+    /// different message ID that will never accumulate honest deliveries.
     /// @param m The cross-chain message struct to compute the identifier for.
     /// @return The 32-byte cryptographic hash identifier of the message.
     function id(Message memory m) internal pure returns (bytes32) {
-        return keccak256(abi.encode(m.srcChainId, m.dstChainId, m.sender, m.receiver, m.nonce, keccak256(m.payload)));
+        return keccak256(
+            abi.encode(m.srcChainId, m.dstChainId, m.sender, m.receiver, m.nonce, m.quorum, keccak256(m.payload))
+        );
     }
 
     /// @notice Computes the cryptographic digest for an execution receipt.

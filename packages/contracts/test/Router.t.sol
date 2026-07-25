@@ -27,7 +27,6 @@ contract RouterTest is Test {
         uint64 nonce
     );
     event AdapterSet(address indexed adapter, bool allowed);
-    event KeeperSet(address indexed keeper);
 
     function setUp() public {
         vm.prank(owner);
@@ -47,6 +46,7 @@ contract RouterTest is Test {
             sender: address(this),
             receiver: receiver,
             nonce: expectedNonce,
+            quorum: 1,
             payload: payload
         });
         bytes32 expectedId = MessageLib.id(m);
