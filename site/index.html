@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Bridgerton — modular cross-chain messaging framework</title>
+    <meta
+      name="description"
+      content="Bridgerton is a lightweight, modular cross-chain messaging framework. Routers own the protocol, adapters are thin byte pipes, and off-chain keepers co-sign receipts for M-of-N finality."
+    />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+
+    <header class="rail">
+      <a class="rail__mark" href="#main">Bridgerton</a>
+      <nav class="rail__nav" aria-label="Sections">
+        <a class="rail__link" href="#topology">Topology</a>
+        <a class="rail__link" href="#workflow">Workflow</a>
+        <a class="rail__link" href="#lifecycle">Lifecycle</a>
+        <a class="rail__link" href="#security">Security</a>
+        <a class="rail__link" href="#setup">Setup</a>
+      </nav>
+      <span class="rail__meta">v0.2.0</span>
+    </header>
+
+    <main id="main">
+      <section class="hero">
+        <div class="hero__inner">
+          <div class="hero__copy">
+            <p class="eyebrow">Cross-Chain Messaging Framework · Solady On-Chain</p>
+            <h1 class="hero__title">
+              No single bridge failure should halt cross-chain delivery<span class="hero__stop">.</span>
+            </h1>
+            <p class="hero__lede">
+              One message ID, M-of-N bridge quorum, off-chain keeper multisig, and permissionless failover.
+              Routers own the protocol, adapters are thin byte pipes, and Solady keeps audit scope minimal.
+            </p>
+            <div class="hero__actions">
+              <a class="btn btn--live" href="#setup">Quickstart</a>
+              <a class="btn" href="#topology">See topology</a>
+            </div>
+          </div>
+
+          <figure class="chain">
+            <svg
+              class="chain__svg"
+              viewBox="0 0 460 442"
+              role="img"
+              aria-labelledby="chainTitle chainDesc"
+            >
+              <title id="chainTitle">Cross-chain quorum routing & failover</title>
+              <desc id="chainDesc">
+                A message is dispatched from the source Router across CCIP, LayerZero, and Wormhole.
+                Wormhole stalls, but CCIP and LayerZero deliver 2 distinct votes to satisfy the 2-of-3 quorum on the destination Router, executing the receiver and triggering off-chain keeper 2-of-3 multisig acknowledgment.
+              </desc>
+
+              <g class="wires">
+                <path class="wire" style="--d: 0.35s" d="M230 50 V92" pathLength="1" />
+                <path class="wire" style="--d: 0.95s" d="M230 136 V150" pathLength="1" />
+                <path class="wire wire--spent" style="--d: 1.15s" d="M230 150 H74 V160 M74 176 V186" pathLength="1" />
+                <path class="wire" style="--d: 2.5s" d="M230 150 V186" pathLength="1" />
+                <path class="wire" style="--d: 1.4s" d="M230 150 H386 V186" pathLength="1" />
+                <path class="wire" style="--d: 3.2s" d="M230 220 V256" pathLength="1" />
+                <path class="wire" style="--d: 4.5s" d="M230 300 V324" pathLength="1" />
+                <path class="wire" style="--d: 5.5s" d="M230 368 V392" pathLength="1" />
+              </g>
+
+              <g class="node" style="--d: 0.1s">
+                <rect class="chip" x="118" y="6" width="224" height="44" rx="10" />
+                <text class="chip__label" x="230" y="33">SOURCE ROUTER (31337)</text>
+              </g>
+
+              <g class="node" style="--d: 0.6s">
+                <rect class="chip" x="118" y="92" width="224" height="44" rx="10" />
+                <text class="chip__label" x="230" y="119">MESSAGE DISPATCH (M=2)</text>
+              </g>
+
+              <g class="node node--open" style="--d: 1.4s">
+                <rect class="chip" x="8" y="186" width="132" height="34" rx="9" />
+                <text class="chip__label" x="74" y="208">wormhole</text>
+              </g>
+
+              <g class="mark">
+                <circle class="brk__pin" cx="74" cy="160" r="2.5" />
+                <circle class="brk__pin" cx="74" cy="176" r="2.5" />
+                <path class="brk" d="M74 160 L89 171" />
+                <text class="flag" x="74" y="238">stalled</text>
+              </g>
+
+              <g class="node" style="--d: 2.8s">
+                <rect class="chip" x="164" y="186" width="132" height="34" rx="9" />
+                <text class="chip__label" x="230" y="208">ccip</text>
+              </g>
+
+              <g class="node" style="--d: 1.8s">
+                <rect class="chip" x="320" y="186" width="132" height="34" rx="9" />
+                <text class="chip__label" x="386" y="208">layerzero</text>
+              </g>
+
+              <g class="node" style="--d: 3.5s">
+                <rect class="chip" x="118" y="256" width="224" height="44" rx="10" />
+                <text class="chip__label" x="190" y="283">QUORUM 2/2</text>
+                <circle class="pip" cx="265" cy="278" r="4" style="--d: 3.8s" />
+                <circle class="pip" cx="285" cy="278" r="4" style="--d: 4.1s" />
+              </g>
+
+              <g class="node" style="--d: 4.8s">
+                <rect class="chip" x="118" y="324" width="224" height="44" rx="10" />
+                <text class="chip__label" x="205" y="351">RECEIVER EXEC</text>
+                <circle class="pip" cx="276" cy="346" r="4" style="--d: 5.05s" />
+                <circle class="pip" cx="294" cy="346" r="4" style="--d: 5.2s" />
+              </g>
+
+              <g class="node node--hold" style="--d: 5.8s">
+                <rect class="chip chip--hold" x="118" y="392" width="224" height="42" rx="10" />
+                <text class="chip__label" x="230" y="418">KEEPER ACK (2/3 SIGS)</text>
+              </g>
+            </svg>
+
+            <figcaption class="log">
+              <p class="log__row" style="--d: 0.4s">
+                <span class="log__k">msg sent</span><span class="log__v">id: 0x8f2a...c014 (M=2)</span>
+              </p>
+              <p class="log__row log__row--warn" style="--d: 1.9s">
+                <span class="log__k">route → wormhole</span><span class="log__v">lane stalled</span>
+              </p>
+              <p class="log__row" style="--d: 2.5s">
+                <span class="log__k">route → ccip + lz</span><span class="log__v">2 distinct votes delivered</span>
+              </p>
+              <p class="log__row" style="--d: 3.6s">
+                <span class="log__k">quorum 2/2</span><span class="log__v">destination Router verified</span>
+              </p>
+              <p class="log__row" style="--d: 4.9s">
+                <span class="log__k">receiver exec</span><span class="log__v">IBridgertonReceiver ok</span>
+              </p>
+              <p class="log__row log__row--warn" style="--d: 5.9s">
+                <span class="log__k">keeper multisig</span><span class="log__v">ack 2-of-3 signed</span>
+              </p>
+            </figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section class="band" id="topology">
+        <p class="band__label">Topology</p>
+        <div class="band__body">
+          <h2 class="band__title">Four decoupled layers, zero single points of failure</h2>
+          <p class="band__lede">
+            Bridgerton enforces strict responsibility boundaries. The Router owns core protocol state and delivery quorum;
+            adapters move raw bytes; off-chain keepers co-sign finality; receivers handle payload execution.
+          </p>
+          <dl class="defs">
+            <div class="def">
+              <dt class="def__k">Router-Centric Protocol</dt>
+              <dd class="def__v">Deterministic message ID generation, quorum vote count, and execution idempotency live entirely in the Router.</dd>
+            </div>
+            <div class="def">
+              <dt class="def__k">Thin Byte Pipe Adapters</dt>
+              <dd class="def__v">~50-100 lines of glue code per bridge (CCIP, LayerZero, Wormhole). Zero business logic, minimal audit surface.</dd>
+            </div>
+            <div class="def">
+              <dt class="def__k">Off-Chain Keeper Multisig</dt>
+              <dd class="def__v">Daemon processes observe execution, verify destination finality, and co-sign receipts via M-of-N signature threshold.</dd>
+            </div>
+            <div class="def">
+              <dt class="def__k">Permissionless Failover</dt>
+              <dd class="def__v">Anyone can replay registered bytes through alternate bridge lanes to route around stalled or dead bridges.</dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+
+      <section class="band" id="workflow">
+        <p class="band__label">Procedure</p>
+        <div class="band__body">
+          <h2 class="band__title">Cross-Chain Message Lifecycle</h2>
+          <p class="band__lede">
+            Six deterministic steps from dispatch on the source chain to execution and multisig receipt confirmation.
+          </p>
+          <ol class="steps">
+            <li class="step">
+              <span class="step__n">01</span>
+              <code class="step__cmd">Router.sendMessage(targetChain, receiver, payload, adapters[], threshold, fees[])</code>
+              <span class="step__text">
+                Hashes payload and threshold into a deterministic message ID. Emits <code>MessageSent</code> per adapter plus <code>MessageDispatched</code>.
+              </span>
+            </li>
+            <li class="step">
+              <span class="step__n">02</span>
+              <code class="step__cmd">Adapter.relay(...)</code>
+              <span class="step__text">
+                Registered transport adapters (CCIP, LayerZero, Wormhole) relay payload bytes independently to the destination chain.
+              </span>
+            </li>
+            <li class="step">
+              <span class="step__n">03</span>
+              <code class="step__cmd">Router.deliver(...) [Vote Collection]</code>
+              <span class="step__text">
+                Destination Router counts 1 vote per distinct registered adapter. Below threshold <code>M</code>, the message remains pending.
+              </span>
+            </li>
+            <li class="step">
+              <span class="step__n">04</span>
+              <code class="step__cmd">IBridgertonReceiver.onMessageReceived(...)</code>
+              <span class="step__text">
+                Upon reaching <code>M</code> distinct votes, the destination Router executes the receiver under try/catch and records output hash.
+              </span>
+            </li>
+            <li class="step">
+              <span class="step__n">05</span>
+              <code class="step__cmd">Keepers.acknowledge(receipt, signatures[])</code>
+              <span class="step__text">
+                Keepers observe execution, co-sign the receipt, and submit an M-of-N signature quorum back to the source Router to finalize state.
+              </span>
+            </li>
+            <li class="step">
+              <span class="step__n">06</span>
+              <code class="step__cmd">Router.retryMessage(...) [Permissionless Failover]</code>
+              <span class="step__text">
+                If a bridge stalls, anyone can re-transmit identical registered bytes through an untried adapter to complete quorum.
+              </span>
+            </li>
+          </ol>
+        </div>
+      </section>
+
+      <section class="band" id="lifecycle">
+        <p class="band__label">Lifecycle</p>
+        <div class="band__body">
+          <h2 class="band__title">Message Execution States</h2>
+          <p class="band__lede">
+            Deterministic state transitions enforced on-chain and observed by off-chain keepers.
+          </p>
+          <table class="codes">
+            <caption class="codes__caption">Stable message state machine and quorum triggers</caption>
+            <thead>
+              <tr>
+                <th scope="col">State</th>
+                <th scope="col">Quorum / Trigger</th>
+                <th scope="col">Description</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row"><span class="dot dot--hold" aria-hidden="true"></span>Sent</th>
+                <td class="codes__num">Source Dispatch</td>
+                <td>Message initialized on source chain; adapter fees distributed.</td>
+              </tr>
+              <tr>
+                <th scope="row"><span class="dot dot--hold" aria-hidden="true"></span>Delivering</th>
+                <td class="codes__num">Votes &lt; M</td>
+                <td>Adapters submitting votes to destination Router; pending quorum threshold M.</td>
+              </tr>
+              <tr>
+                <th scope="row"><span class="dot dot--ok" aria-hidden="true"></span>Delivered</th>
+                <td class="codes__num">Votes = M</td>
+                <td>Threshold M distinct votes reached; <code>IBridgertonReceiver</code> executed once.</td>
+              </tr>
+              <tr>
+                <th scope="row"><span class="dot dot--ok" aria-hidden="true"></span>Acknowledged</th>
+                <td class="codes__num">M-of-N Keepers</td>
+                <td>Keeper multisig quorum verified and receipt recorded on source chain.</td>
+              </tr>
+              <tr>
+                <th scope="row"><span class="dot dot--stop" aria-hidden="true"></span>Stalled / Retried</th>
+                <td class="codes__num">Failover Replay</td>
+                <td>Bridge lane delayed; permissionless <code>retryMessage()</code> routed through alternate bridge.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="band" id="security">
+        <p class="band__label">Containment</p>
+        <div class="band__body">
+          <h2 class="band__title">Security Guarantees & Isolation</h2>
+          <p class="band__lede">
+            Every boundary in Bridgerton fails closed. Quorums, idempotency nonces, and signature verification prevent forgery and replay attacks.
+          </p>
+          <ul class="rows">
+            <li class="row">
+              <span class="row__tag">Solady Minimal</span>
+              <span class="row__text">
+                Contracts use Solady for minimal bytecode size, clean assembly primitives, and bounded audit surface.
+              </span>
+            </li>
+            <li class="row">
+              <span class="row__tag">Bridge Quorum</span>
+              <span class="row__text">
+                <code>minQuorum ≥ 2</code> guarantees no single compromised bridge can execute unauthorized messages alone.
+              </span>
+            </li>
+            <li class="row">
+              <span class="row__tag">Idempotency</span>
+              <span class="row__text">
+                Quorum threshold <code>M</code> is hashed into the message ID; duplicate adapter deliveries are silently ignored.
+              </span>
+            </li>
+            <li class="row">
+              <span class="row__tag">Keeper Multisig</span>
+              <span class="row__text">
+                Source chain receipt finality requires M-of-N ascending signer order verification.
+              </span>
+            </li>
+            <li class="row">
+              <span class="row__tag">Replay Safety</span>
+              <span class="row__text">
+                Permissionless retries can only replay exact registered bytes for a matching message ID.
+              </span>
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="band band--last" id="setup">
+        <p class="band__label">Install</p>
+        <div class="band__body">
+          <h2 class="band__title">Quickstart & Local Verification</h2>
+          <p class="band__lede">
+            Version 0.2.0 includes Solidity smart contracts, off-chain TypeScript keeper daemon, and a multi-chain Anvil test environment.
+          </p>
+          <div class="term" role="group" aria-label="Setup commands">
+            <p class="term__line"><span class="term__p">$</span> pnpm install</p>
+            <p class="term__line"><span class="term__p">$</span> forge test --root packages/contracts</p>
+            <p class="term__line"><span class="term__p">$</span> pnpm --filter @bridgerton/keeper test</p>
+            <p class="term__line term__line--note"># Runs 3-chain Anvil test env (31337, 31338, 31339) with 3 bridges and 3 keepers</p>
+            <p class="term__line"><span class="term__p">$</span> bash scripts/e2e-local.sh</p>
+          </div>
+          <p class="band__note">
+            The E2E script validates normal 2-of-2 quorum deliveries (Scenario A) as well as mid-flight bridge failure auto-retry failover (Scenario B).
+          </p>
+        </div>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <span class="foot__mark">Bridgerton</span>
+      <span class="foot__meta">0.2.0 · MIT</span>
+    </footer>
+  </body>
+</html>
