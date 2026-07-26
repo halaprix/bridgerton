@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>404 Not Found — Bridgerton</title>
+    <meta
+      name="description"
+      content="The requested cross-chain path or resource does not exist in Bridgerton."
+    />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+
+    <header class="rail">
+      <a class="rail__mark" href="./index.html">Bridgerton</a>
+      <nav class="rail__nav" aria-label="Sections">
+        <a class="rail__link" href="./index.html#topology">Topology</a>
+        <a class="rail__link" href="./index.html#workflow">Workflow</a>
+        <a class="rail__link" href="./index.html#lifecycle">Lifecycle</a>
+        <a class="rail__link" href="./index.html#security">Security</a>
+        <a class="rail__link" href="./index.html#setup">Setup</a>
+      </nav>
+      <span class="rail__meta">v0.2.0</span>
+    </header>
+
+    <main id="main">
+      <section class="hero">
+        <div class="hero__inner">
+          <div class="hero__copy">
+            <p class="eyebrow">Error 404 · Unmapped Route</p>
+            <h1 class="hero__title">
+              Route not found<span class="hero__stop">.</span>
+            </h1>
+            <p class="hero__lede">
+              The requested path or documentation asset does not exist on this chain. Check the URI
+              or return to the main landing page.
+            </p>
+            <div class="hero__actions">
+              <a class="btn btn--live" href="./index.html">Return to Home</a>
+              <a class="btn" href="./index.html#setup">View Quickstart</a>
+            </div>
+          </div>
+
+          <div class="term" role="group" aria-label="404 error response">
+            <p class="term__line"><span class="term__p">$</span> bridgerton-cli resolve --path <span style="color: var(--signal)">current_url</span></p>
+            <p class="term__line term__line--note"># Error: Destination unroutable</p>
+            <p class="term__line"><span style="color: var(--halt)">FAIL</span> HTTP 404 — Page or asset missing</p>
+            <p class="term__line"><span class="term__p">$</span> route --fallback ./index.html</p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <span class="foot__mark">Bridgerton</span>
+      <span class="foot__meta">0.2.0 · MIT</span>
+    </footer>
+  </body>
+</html>
