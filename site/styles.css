@@ -1,18 +1,18 @@
 :root {
-  --enclosure: #e5e8e4;
-  --card: #f4f6f3;
-  --ink: #101614;
-  --muted: #4e5b57;
-  --line: rgba(16, 22, 20, 0.14);
-  --hair: rgba(16, 22, 20, 0.08);
-  --panel: #0d1214;
-  --panel-line: rgba(214, 232, 227, 0.16);
-  --panel-ink: #dfe8e4;
-  --panel-muted: #8ba39d;
-  --patina: #0b6e5f;
-  --patina-lift: #3fc5ab;
-  --signal: #e0a02a;
-  --halt: #b0432c;
+  --enclosure: #f3f2f8;
+  --card: #ffffff;
+  --ink: #0e0d16;
+  --muted: #524e66;
+  --line: rgba(14, 13, 22, 0.14);
+  --hair: rgba(14, 13, 22, 0.08);
+  --panel: #0a0914;
+  --panel-line: rgba(167, 139, 250, 0.2);
+  --panel-ink: #f1f0f8;
+  --panel-muted: #9792b5;
+  --patina: #6d28d9;
+  --patina-lift: #818cf8;
+  --signal: #f59e0b;
+  --halt: #f43f5e;
 
   --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
     sans-serif;
@@ -22,14 +22,14 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --enclosure: #090d0e;
-    --card: #111819;
-    --ink: #e3e9e6;
-    --muted: #94a5a0;
-    --line: rgba(227, 233, 230, 0.16);
-    --hair: rgba(227, 233, 230, 0.09);
-    --panel: #10171a;
-    --patina: #3fc5ab;
+    --enclosure: #08070e;
+    --card: #110f1c;
+    --ink: #f1f0f8;
+    --muted: #9792b5;
+    --line: rgba(241, 240, 248, 0.14);
+    --hair: rgba(241, 240, 248, 0.08);
+    --panel: #0a0914;
+    --patina: #818cf8;
   }
 }
 
@@ -155,8 +155,8 @@ code {
 .hero {
   background-color: var(--panel);
   background-image:
-    linear-gradient(to right, rgba(223, 232, 228, 0.045) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(223, 232, 228, 0.045) 1px, transparent 1px);
+    linear-gradient(to right, rgba(167, 139, 250, 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(167, 139, 250, 0.05) 1px, transparent 1px);
   background-size: 28px 28px;
   color: var(--panel-ink);
   border-bottom: 1px solid var(--line);
@@ -229,7 +229,7 @@ code {
 .btn--live {
   background: var(--patina-lift);
   border-color: var(--patina-lift);
-  color: #06110f;
+  color: #08070e;
   font-weight: 600;
 }
 
@@ -245,7 +245,7 @@ code {
   padding: 1.5rem 1.5rem 0.5rem;
   border: 1px solid var(--panel-line);
   border-radius: 14px;
-  background: rgba(6, 12, 13, 0.55);
+  background: rgba(10, 9, 20, 0.65);
 }
 
 .chain__svg {
@@ -275,7 +275,7 @@ code {
 }
 
 .chip {
-  fill: rgba(63, 197, 171, 0.06);
+  fill: rgba(129, 140, 248, 0.08);
   stroke: var(--patina-lift);
   stroke-width: 1.25;
 }
