@@ -117,6 +117,6 @@ contract WormholeAdapter is BaseAdapter {
         if (srcChainId == 0) revert LaneNotConfigured(uint64(sourceChain));
 
         _checkRemote(srcChainId, sourceAddress);
-        _deliverToRouter(payload);
+        _deliverToRouter(srcChainId, payload);
     }
 }

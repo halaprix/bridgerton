@@ -136,6 +136,39 @@ contract CCIPAdapterTest is Test {
         assertEq(uint8(router.statusOf(id)), uint8(MessageStatus.Delivered));
     }
 
+    function test_RevertWhen_PayloadSourceChainMismatchesVerifiedLane() public {
+        uint64 claimedSrcChainId = 777;
+        MessageLib.Message memory m = MessageLib.Message({
+            srcChainId: claimedSrcChainId,
+            dstChainId: LOCAL_CHAIN_ID,
+            sender: address(0xAA),
+            receiver: address(receiver),
+            nonce: 1,
+            quorum: 1,
+            payload: abi.encode("spoofed source chain")
+        });
+        bytes memory encoded = MessageLib.encode(m);
+
+        // Transport-level metadata (CCIP selector -> sender) verifies as the configured DST_CHAIN_ID lane,
+        // but the payload itself claims a different srcChainId.
+        Any2EVMMessage memory message = Any2EVMMessage({
+            messageId: bytes32(uint256(1)),
+            sourceChainSelector: CCIP_SELECTOR,
+            sender: abi.encode(remoteAdapterAddr),
+            data: encoded,
+            destTokenAmounts: new EVMTokenAmount[](0)
+        });
+
+        vm.prank(address(mockCcipRouter));
+        vm.expectRevert(
+            abi.encodeWithSelector(BaseAdapter.SourceChainMismatch.selector, claimedSrcChainId, DST_CHAIN_ID)
+        );
+        adapter.ccipReceive(message);
+
+        bytes32 id = MessageLib.id(m);
+        assertEq(uint8(router.statusOf(id)), uint8(MessageStatus.None), "Message should not be delivered");
+    }
+
     function test_RevertWhen_InboundNotEndpoint() public {
         Any2EVMMessage memory message = Any2EVMMessage({
             messageId: bytes32(uint256(1)),

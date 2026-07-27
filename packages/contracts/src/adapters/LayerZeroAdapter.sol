@@ -165,7 +165,7 @@ contract LayerZeroAdapter is BaseAdapter {
         if (srcChainId == 0) revert LaneNotConfigured(uint64(origin.srcEid));
 
         _checkRemote(srcChainId, origin.sender);
-        _deliverToRouter(message);
+        _deliverToRouter(srcChainId, message);
     }
 
     /// @dev Protocol-specific outbound transport implementation for LayerZero V2.

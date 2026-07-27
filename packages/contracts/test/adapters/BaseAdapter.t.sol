@@ -25,8 +25,8 @@ contract TestAdapter is BaseAdapter {
         return 0;
     }
 
-    function exposeDeliver(bytes memory encodedMessage) external {
-        _deliverToRouter(encodedMessage);
+    function exposeDeliver(uint64 verifiedSrcChainId, bytes memory encodedMessage) external {
+        _deliverToRouter(verifiedSrcChainId, encodedMessage);
     }
 
     function exposeCheckRemote(uint64 srcChainId, bytes32 claimed) external view {
@@ -95,10 +95,33 @@ contract BaseAdapterTest is Test {
         });
 
         bytes memory encoded = MessageLib.encode(m);
-        adapter.exposeDeliver(encoded);
+        adapter.exposeDeliver(m.srcChainId, encoded);
 
         bytes32 id = MessageLib.id(m);
         assertEq(uint8(router.statusOf(id)), uint8(MessageStatus.Delivered), "Status should be Delivered");
+    }
+
+    function test_RevertWhen_DeliverToRouterSourceChainMismatch() public {
+        MessageLib.Message memory m = MessageLib.Message({
+            srcChainId: 10,
+            dstChainId: LOCAL_CHAIN_ID,
+            sender: address(0x1),
+            receiver: address(receiver),
+            nonce: 2,
+            quorum: 1,
+            payload: abi.encode("mismatch test")
+        });
+
+        bytes memory encoded = MessageLib.encode(m);
+        uint64 verifiedSrcChainId = 20;
+
+        vm.expectRevert(
+            abi.encodeWithSelector(BaseAdapter.SourceChainMismatch.selector, m.srcChainId, verifiedSrcChainId)
+        );
+        adapter.exposeDeliver(verifiedSrcChainId, encoded);
+
+        bytes32 id = MessageLib.id(m);
+        assertEq(uint8(router.statusOf(id)), uint8(MessageStatus.None), "Message should not be delivered");
     }
 
     function test_CheckRemote() public {

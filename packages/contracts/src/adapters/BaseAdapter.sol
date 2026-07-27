@@ -26,6 +26,11 @@ abstract contract BaseAdapter is IMessageAdapter, Ownable {
     /// @notice Thrown when a claimed remote adapter origin is untrusted or unconfigured.
     error UntrustedRemote();
 
+    /// @notice Thrown when the payload's claimed source chain does not match the adapter-verified transport source chain.
+    /// @param claimed Source chain ID claimed by the decoded message payload.
+    /// @param verified Source chain ID verified by the adapter's transport-level origin check.
+    error SourceChainMismatch(uint64 claimed, uint64 verified);
+
     /// @notice Emitted when a trusted remote adapter address is set for a chain ID.
     /// @param chainId Target chain domain identifier.
     /// @param remote Remote adapter address formatted as bytes32.
@@ -70,9 +75,15 @@ abstract contract BaseAdapter is IMessageAdapter, Ownable {
 
     /// @dev Concrete adapters call this from their inbound protocol callback after verifying
     /// caller endpoint authorization and checking the remote origin against remoteAdapters[srcChainId].
+    /// Binds the adapter-verified transport source domain to the payload's claimed source domain so a
+    /// compromised or misconfigured bridge lane for one chain cannot deliver a message claiming to originate
+    /// from a different chain.
+    /// @param verifiedSrcChainId Source chain domain identifier verified via the transport-level origin check.
     /// @param encodedMessage ABI-encoded MessageLib.Message payload.
-    function _deliverToRouter(bytes memory encodedMessage) internal {
-        router.deliver(MessageLib.decode(encodedMessage));
+    function _deliverToRouter(uint64 verifiedSrcChainId, bytes memory encodedMessage) internal {
+        MessageLib.Message memory m = MessageLib.decode(encodedMessage);
+        if (m.srcChainId != verifiedSrcChainId) revert SourceChainMismatch(m.srcChainId, verifiedSrcChainId);
+        router.deliver(m);
     }
 
     /// @dev Helper for concrete adapters: checks a claimed origin address against the stored trusted remote adapter.

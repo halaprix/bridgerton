@@ -97,6 +97,33 @@ contract LayerZeroAdapterTest is Test {
         assertEq(uint8(router.statusOf(messageId)), uint8(MessageStatus.Delivered), "status should be Delivered");
     }
 
+    function test_RevertWhen_PayloadSourceChainMismatchesVerifiedLane() public {
+        uint64 claimedSrcChainId = 777;
+        MessageLib.Message memory m = MessageLib.Message({
+            srcChainId: claimedSrcChainId,
+            dstChainId: LOCAL_CHAIN_ID,
+            sender: address(0x1),
+            receiver: address(receiver),
+            nonce: 1,
+            quorum: 1,
+            payload: abi.encode("spoofed source chain")
+        });
+        bytes memory encodedMessage = MessageLib.encode(m);
+        bytes32 messageId = MessageLib.id(m);
+
+        // Origin metadata (srcEid -> sender) verifies as the configured REMOTE_CHAIN_ID lane,
+        // but the payload itself claims a different srcChainId.
+        Origin memory origin = Origin({srcEid: REMOTE_EID, sender: trustedRemote, nonce: 1});
+
+        vm.prank(address(endpoint));
+        vm.expectRevert(
+            abi.encodeWithSelector(BaseAdapter.SourceChainMismatch.selector, claimedSrcChainId, REMOTE_CHAIN_ID)
+        );
+        adapter.lzReceive(origin, bytes32(0), encodedMessage, address(0), "");
+
+        assertEq(uint8(router.statusOf(messageId)), uint8(MessageStatus.None), "message should not be delivered");
+    }
+
     function test_RevertWhen_InboundNotEndpoint() public {
         Origin memory origin = Origin({srcEid: REMOTE_EID, sender: trustedRemote, nonce: 1});
 

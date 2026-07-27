@@ -37,8 +37,9 @@ contract LocalRelayAdapter is BaseAdapter {
     }
 
     /// @notice Delivers an incoming cross-chain message to the local Router.
-    function relayIn(bytes calldata encodedMessage) external {
+    /// @param srcChainId Source chain domain identifier attested by the trusted off-chain relayer.
+    function relayIn(uint64 srcChainId, bytes calldata encodedMessage) external {
         if (msg.sender != relayer) revert NotRelayer();
-        _deliverToRouter(encodedMessage);
+        _deliverToRouter(srcChainId, encodedMessage);
     }
 }
