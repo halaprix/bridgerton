@@ -137,7 +137,7 @@ contract CCIPAdapter is BaseAdapter {
         address senderAddr = abi.decode(message.sender, (address));
         bytes32 claimed = bytes32(uint256(uint160(senderAddr)));
         _checkRemote(srcChainId, claimed);
-        _deliverToRouter(message.data);
+        _deliverToRouter(srcChainId, message.data);
     }
 
     /// @dev Subclass implementation of outbound transport via CCIP Router.

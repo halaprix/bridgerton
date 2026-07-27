@@ -114,6 +114,31 @@ contract WormholeAdapterTest is Test {
         assertEq(uint8(router.statusOf(id)), uint8(MessageStatus.Delivered));
     }
 
+    function test_RevertWhen_PayloadSourceChainMismatchesVerifiedLane() public {
+        uint64 claimedSrcChainId = 777;
+        MessageLib.Message memory m = MessageLib.Message({
+            srcChainId: claimedSrcChainId,
+            dstChainId: LOCAL_CHAIN_ID,
+            sender: address(0x1),
+            receiver: address(receiver),
+            nonce: 1,
+            quorum: 1,
+            payload: abi.encode("spoofed source chain")
+        });
+        bytes memory encoded = MessageLib.encode(m);
+        bytes32 id = MessageLib.id(m);
+
+        // Wormhole chain id -> sender verifies as the configured DST_CHAIN_ID lane, but the
+        // payload itself claims a different srcChainId.
+        vm.prank(address(relayer));
+        vm.expectRevert(
+            abi.encodeWithSelector(BaseAdapter.SourceChainMismatch.selector, claimedSrcChainId, DST_CHAIN_ID)
+        );
+        adapter.receiveWormholeMessages(encoded, new bytes[](0), remoteBytes, WH_CHAIN_ID, bytes32(0));
+
+        assertEq(uint8(router.statusOf(id)), uint8(MessageStatus.None), "message should not be delivered");
+    }
+
     function test_RevertWhen_InboundNotEndpoint() public {
         MessageLib.Message memory m = MessageLib.Message({
             srcChainId: DST_CHAIN_ID,

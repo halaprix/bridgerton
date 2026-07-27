@@ -44,7 +44,8 @@ contract LoopbackAdapter is BaseAdapter {
         if (msg.sender != address(peer)) {
             revert UntrustedPeer();
         }
-        _deliverToRouter(m);
+        uint64 verifiedSrcChainId = Router(address(peer.router())).localChainId();
+        _deliverToRouter(verifiedSrcChainId, m);
     }
 
     function estimateFee(
