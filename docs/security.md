@@ -89,7 +89,23 @@ The Router owner can add or remove adapters, replace the keeper set and `ackThre
 
 ---
 
-## 6. Keeper Quorum Operations
+## 6. Production Deployment Hardening
+
+**Mechanism**
+
+The production deploy script (`packages/contracts/script/Deploy.s.sol`) enforces a minimum security profile by checking — before any contract deployment — that `minQuorum >= 2`, the keeper set has at least 2 members, and `ackThreshold >= 2`. This check is guarded by the `UNSAFE_SINGLE_OPERATOR` environment variable; if set to `true`, the check is bypassed to allow local/demo deployments to run with weaker settings. If not explicitly opted out, a deployment missing any required hardening reverts with a clear error message telling the operator which configuration to set.
+
+**Guarantee**
+
+A production deployment that silently defaults to 1-of-1 quorum and single-keeper acknowledgment cannot occur without an explicit, deliberate `UNSAFE_SINGLE_OPERATOR=true` opt-out. This prevents accidental deployments that forget to configure the hardened quorum profile.
+
+**Implications**
+
+Operators running `forge script Deploy.s.sol` in production must either set `MIN_QUORUM=2`, provide a multi-member `KEEPER_ADDRESSES` list, and set `ACK_THRESHOLD=2`, or explicitly acknowledge the risk by setting `UNSAFE_SINGLE_OPERATOR=true`. Local test scripts like `DeployLocal.s.sol` have no guard and continue to work with weaker defaults.
+
+---
+
+## 7. Keeper Quorum Operations
 
 **Signature Format**
 
