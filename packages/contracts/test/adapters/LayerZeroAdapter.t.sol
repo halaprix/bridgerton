@@ -2,7 +2,7 @@
 pragma solidity ^0.8.33;
 
 import {Test} from "forge-std/Test.sol";
-import {LayerZeroAdapter, Origin} from "../../src/adapters/LayerZeroAdapter.sol";
+import {LayerZeroAdapter, Origin, MessagingReceipt} from "../../src/adapters/LayerZeroAdapter.sol";
 import {BaseAdapter} from "../../src/adapters/BaseAdapter.sol";
 import {Router} from "../../src/Router.sol";
 import {MockLZEndpoint} from "../mocks/MockLZEndpoint.sol";
@@ -25,6 +25,7 @@ contract LayerZeroAdapterTest is Test {
     bytes32 public trustedRemote = bytes32(uint256(uint160(address(0x8888))));
 
     event LaneSet(uint64 indexed chainId, uint32 indexed eid);
+    event LayerZeroDispatched(bytes32 indexed encodedMessageHash, bytes32 guid, uint64 nonce);
 
     function setUp() public {
         router = new Router(LOCAL_CHAIN_ID, owner, keeper);
@@ -160,5 +161,29 @@ contract LayerZeroAdapterTest is Test {
         vm.prank(address(0xdead));
         vm.expectRevert(Ownable.Unauthorized.selector);
         adapter.setExecutorOptions(newOptions);
+    }
+
+    function test_LayerZeroDispatchedEventEmittedOnSend() public {
+        MessageLib.Message memory m = MessageLib.Message({
+            srcChainId: LOCAL_CHAIN_ID,
+            dstChainId: REMOTE_CHAIN_ID,
+            sender: address(this),
+            receiver: address(receiver),
+            nonce: 1,
+            quorum: 1,
+            payload: abi.encode("lz test")
+        });
+        bytes memory encoded = MessageLib.encode(m);
+        uint256 sendValue = 0.05 ether;
+
+        vm.deal(address(router), sendValue);
+        vm.prank(address(router));
+
+        bytes32 expectedHash = keccak256(encoded);
+
+        vm.expectEmit(true, false, false, false);
+        emit LayerZeroDispatched(expectedHash, bytes32(0), 1);
+
+        adapter.sendMessage{value: sendValue}(REMOTE_CHAIN_ID, encoded);
     }
 }

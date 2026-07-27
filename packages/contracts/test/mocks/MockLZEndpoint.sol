@@ -16,8 +16,9 @@ contract MockLZEndpoint is ILayerZeroEndpointV2 {
     bytes public lastMessage;
     uint256 public lastValue;
     address public lastRefund;
+    uint64 private nonceCounter;
 
-    /// @notice Records outbound params and returns zeroed receipt.
+    /// @notice Records outbound params and returns receipt with deterministic guid and nonce.
     function send(MessagingParams calldata params, address refundAddress)
         external
         payable
@@ -30,7 +31,12 @@ contract MockLZEndpoint is ILayerZeroEndpointV2 {
         lastValue = msg.value;
         lastRefund = refundAddress;
 
-        return MessagingReceipt({guid: bytes32(0), nonce: 0, fee: MessagingFee(0, 0)});
+        nonceCounter++;
+        return MessagingReceipt({
+            guid: keccak256(abi.encode(params.message, nonceCounter)),
+            nonce: nonceCounter,
+            fee: MessagingFee(0, 0)
+        });
     }
 
     /// @notice Returns mock fee quote of 0.003 ether native fee.
