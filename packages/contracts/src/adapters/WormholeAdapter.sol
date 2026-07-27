@@ -60,6 +60,11 @@ contract WormholeAdapter is BaseAdapter {
     /// @param whChainId Wormhole chain identifier.
     event LaneSet(uint64 indexed chainId, uint16 indexed whChainId);
 
+    /// @notice Emitted when a message is dispatched via Wormhole for observability and message correlation.
+    /// @param encodedMessageHash Keccak256 hash of the encoded message for vendor-agnostic correlation.
+    /// @param sequence Wormhole message sequence number returned by the relayer.
+    event WormholeDispatched(bytes32 indexed encodedMessageHash, uint64 sequence);
+
     /// @notice Constructs the WormholeAdapter instance.
     /// @param router_ Address of local Bridgerton Router.
     /// @param relayer_ Address of Wormhole Relayer contract.
@@ -86,7 +91,8 @@ contract WormholeAdapter is BaseAdapter {
         if (whChain == 0) revert LaneNotConfigured(dstChainId);
 
         address target = address(uint160(uint256(remoteAdapters[dstChainId])));
-        relayer.sendPayloadToEvm{value: msg.value}(whChain, target, encodedMessage, 0, GAS_LIMIT);
+        uint64 sequence = relayer.sendPayloadToEvm{value: msg.value}(whChain, target, encodedMessage, 0, GAS_LIMIT);
+        emit WormholeDispatched(keccak256(encodedMessage), sequence);
     }
 
     /// @notice Estimates native token fee required to send a payload to destination chain.

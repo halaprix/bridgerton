@@ -98,6 +98,12 @@ contract LayerZeroAdapter is BaseAdapter {
     /// @param options New execution options byte payload.
     event ExecutorOptionsSet(bytes options);
 
+    /// @notice Emitted when a message is dispatched via LayerZero for observability and message correlation.
+    /// @param encodedMessageHash Keccak256 hash of the encoded message for vendor-agnostic correlation.
+    /// @param guid LayerZero global unique identifier returned by the endpoint.
+    /// @param nonce LayerZero sequence nonce assigned by the endpoint.
+    event LayerZeroDispatched(bytes32 indexed encodedMessageHash, bytes32 guid, uint64 nonce);
+
     /// @notice Constructs the LayerZeroAdapter contract.
     /// @param router_ Address of the local Bridgerton Router contract.
     /// @param endpoint_ Address of the local LayerZero V2 Endpoint contract.
@@ -175,7 +181,7 @@ contract LayerZeroAdapter is BaseAdapter {
         uint32 eid = chainToEid[dstChainId];
         if (eid == 0) revert LaneNotConfigured(dstChainId);
 
-        endpoint.send{value: msg.value}(
+        MessagingReceipt memory receipt = endpoint.send{value: msg.value}(
             MessagingParams({
                 dstEid: eid,
                 receiver: remoteAdapters[dstChainId],
@@ -185,5 +191,6 @@ contract LayerZeroAdapter is BaseAdapter {
             }),
             msg.sender
         );
+        emit LayerZeroDispatched(keccak256(encodedMessage), receipt.guid, receipt.nonce);
     }
 }

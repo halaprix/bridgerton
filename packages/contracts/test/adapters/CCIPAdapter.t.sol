@@ -33,6 +33,7 @@ contract CCIPAdapterTest is Test {
     address public remoteAdapterAddr = address(0x1234);
 
     event LaneSet(uint64 indexed chainId, uint64 indexed selector);
+    event CCIPDispatched(bytes32 indexed encodedMessageHash, bytes32 indexed ccipMessageId);
 
     function setUp() public {
         router = new Router(LOCAL_CHAIN_ID, owner, keeper);
@@ -177,5 +178,30 @@ contract CCIPAdapterTest is Test {
         vm.prank(address(mockCcipRouter));
         vm.expectRevert(abi.encodeWithSelector(CCIPAdapter.LaneNotConfigured.selector, unknownSelector));
         adapter.ccipReceive(message);
+    }
+
+    function test_CCIPDispatchedEventEmittedOnSend() public {
+        MessageLib.Message memory m = MessageLib.Message({
+            srcChainId: LOCAL_CHAIN_ID,
+            dstChainId: DST_CHAIN_ID,
+            sender: address(this),
+            receiver: address(receiver),
+            nonce: 1,
+            quorum: 1,
+            payload: abi.encode("ccip test")
+        });
+        bytes memory encoded = MessageLib.encode(m);
+        uint256 sendValue = 0.01 ether;
+
+        vm.deal(address(router), sendValue);
+
+        bytes32 expectedHash = keccak256(encoded);
+        bytes32 expectedCcipId = mockCcipRouter.nextMessageId();
+
+        vm.expectEmit(true, true, false, false);
+        emit CCIPDispatched(expectedHash, expectedCcipId);
+
+        vm.prank(address(router));
+        adapter.sendMessage{value: sendValue}(DST_CHAIN_ID, encoded);
     }
 }

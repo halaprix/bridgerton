@@ -83,6 +83,11 @@ contract CCIPAdapter is BaseAdapter {
     /// @param selector CCIP chain selector.
     event LaneSet(uint64 indexed chainId, uint64 indexed selector);
 
+    /// @notice Emitted when a message is dispatched via CCIP for observability and message correlation.
+    /// @param encodedMessageHash Keccak256 hash of the encoded message for vendor-agnostic correlation.
+    /// @param ccipMessageId CCIP message identifier returned by the CCIP router.
+    event CCIPDispatched(bytes32 indexed encodedMessageHash, bytes32 indexed ccipMessageId);
+
     /// @notice Constructs the CCIPAdapter contract.
     /// @param router_ Address of local Bridgerton Router.
     /// @param ccipRouter_ Address of Chainlink CCIP Router.
@@ -150,6 +155,7 @@ contract CCIPAdapter is BaseAdapter {
             extraArgs: ""
         });
 
-        ccipRouter.ccipSend{value: msg.value}(selector, message);
+        bytes32 ccipMessageId = ccipRouter.ccipSend{value: msg.value}(selector, message);
+        emit CCIPDispatched(keccak256(encodedMessage), ccipMessageId);
     }
 }

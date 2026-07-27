@@ -10,6 +10,8 @@ import {MockReceiver} from "../mocks/MockReceiver.sol";
 import {MessageLib, MessageStatus} from "../../src/libraries/MessageLib.sol";
 import {Ownable} from "solady/auth/Ownable.sol";
 
+event WormholeDispatched(bytes32 indexed encodedMessageHash, uint64 sequence);
+
 contract WormholeAdapterTest is Test {
     Router public router;
     WormholeAdapter public adapter;
@@ -163,5 +165,30 @@ contract WormholeAdapterTest is Test {
         vm.prank(address(relayer));
         vm.expectRevert(abi.encodeWithSelector(WormholeAdapter.LaneNotConfigured.selector, uint64(unknownWhChain)));
         adapter.receiveWormholeMessages(encoded, new bytes[](0), remoteBytes, unknownWhChain, bytes32(0));
+    }
+
+    function test_WormholeDispatchedEventEmittedOnSend() public {
+        MessageLib.Message memory m = MessageLib.Message({
+            srcChainId: LOCAL_CHAIN_ID,
+            dstChainId: DST_CHAIN_ID,
+            sender: address(this),
+            receiver: address(receiver),
+            nonce: 1,
+            quorum: 1,
+            payload: abi.encode("wormhole test")
+        });
+        bytes memory encoded = MessageLib.encode(m);
+        uint256 sendValue = 0.05 ether;
+
+        vm.deal(address(router), sendValue);
+        vm.prank(address(router));
+
+        bytes32 expectedHash = keccak256(encoded);
+        uint64 expectedSequence = 1;
+
+        vm.expectEmit(true, false, false, false);
+        emit WormholeDispatched(expectedHash, expectedSequence);
+
+        adapter.sendMessage{value: sendValue}(DST_CHAIN_ID, encoded);
     }
 }
